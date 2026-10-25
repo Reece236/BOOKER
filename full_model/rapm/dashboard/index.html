@@ -5,11 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>BOOKER &middot; The NBA Wins Almanac</title>
 <link rel="stylesheet" href="assets/style.css" />
+<link rel="stylesheet" href="assets/method.css" />
 </head>
 <body>
 <header class="appbar">
   <div class="appbar-inner">
-    <span class="ab-logo">BOOKER</span>
+    <span class="ab-logo" title="Bayesian Optimized On-court Kalman-Estimated Rating">BOOKER</span>
+    <span class="ab-tag">Bayesian Optimized On-court Kalman-Estimated Rating</span>
     <div class="ab-search">
       <input id="ab-search" list="cmp-datalist" type="search" placeholder="Search players…" autocomplete="off" />
     </div>
@@ -111,7 +113,8 @@
     </div>
     <div class="breakdown-grid">
       <div class="panel">
-        <h3 class="panel-title">Skill profile <span class="panel-hint" id="skill-season-note"></span>
+        <h3 class="panel-title">Skill profile <select id="skill-season" class="cmp-sel" title="Season" style="width:auto"></select>
+          <span class="panel-hint" id="skill-season-note"></span>
           <span class="cmp-wrap"><input id="skill-compare" class="cmp-sel" type="search" list="cmp-datalist"
             placeholder="Compare with…" autocomplete="off" title="Head-to-head skill comparison — type a name" />
           <datalist id="cmp-datalist"></datalist></span></h3>
@@ -418,9 +421,11 @@
     <div class="prose" id="method-body"></div>
   </section>
 </main>
+<footer class="site-foot" id="site-foot"></footer>
 
 <script src="assets/chart.umd.js"></script>
 <script src="data/data.js"></script>
+<script src="assets/method.js"></script>
 <script src="assets/app.js"></script>
 <script src="assets/fantasy.js"></script>
 <script src="assets/explore.js"></script>

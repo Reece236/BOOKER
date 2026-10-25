@@ -129,10 +129,19 @@ def load_games_and_ratings():
     player_games = {}
     if pgr is not None:
         r10 = (6.6 + 1.15 * np.arcsinh(pgr.g / 6.0)).clip(2.0, 10.0).round(1)
-        for pid, gid, v in zip(pgr.PLAYER_ID, pgr.GAME_ID, r10):
+        # recent seasons carry the rating breakdown for the "why this rating" view:
+        # [gi, r10, act, exp, base, k, poss] -- his lineups' net/100, the net the ten players
+        # predicted, the rating the game orbits, and the possession shrink weight
+        brk = {"act", "exp", "base", "k"} <= set(pgr.columns)
+        recent = pgr.season >= 2026
+        for i, (pid, gid, v) in enumerate(zip(pgr.PLAYER_ID, pgr.GAME_ID, r10)):
             gi = gid_ix.get(int(gid))
             if gi is not None:
-                player_games.setdefault(int(pid), []).append([gi, float(v)])
+                e = [gi, float(v)]
+                if brk and recent.iat[i]:
+                    e += [float(pgr.act.iat[i]), float(pgr.exp.iat[i]), float(pgr.base.iat[i]),
+                          float(pgr.k.iat[i]), int(round(pgr.poss.iat[i]))]
+                player_games.setdefault(int(pid), []).append(e)
         for v in player_games.values():
             v.sort(key=lambda x: x[0])
     return games, player_games
@@ -941,6 +950,7 @@ def attach_live(players, season):
       * adds p["live"] to each `season` player row: real per-game averages, in-season
         rating now (filter state entering his next game) vs the opening prior, and his
         average game rating (0-10)."""
+    from forecast import player_impacts as pi
     bp = CACHE / f"espn_box_{season}.csv"
     if not bp.exists():
         return {}
@@ -965,6 +975,18 @@ def attach_live(players, season):
         nxt = S[S.date > last] if last else S
         now = nxt.groupby("PLAYER_ID").v.first().to_dict()
         opening = S.groupby("PLAYER_ID").v.first().to_dict()
+    # real +/- so far: on-court point margin (total) and net per 100 possessions, from the
+    # season's stints (PLUS_MINUS is the home margin over the stint)
+    pm_tot, pm_poss = {}, {}
+    stp = CACHE / f"stints_{season}.csv"
+    if stp.exists():
+        st = pd.read_csv(stp, usecols=["GAME_ID", "HOME_LINEUP", "AWAY_LINEUP", "POSS", "PLUS_MINUS"])
+        st = st[st.GAME_ID.astype(str).str.startswith("2")]
+        for hl, al, poss, pm in zip(st.HOME_LINEUP, st.AWAY_LINEUP, st.POSS, st.PLUS_MINUS):
+            for lu, sg in ((hl, 1.0), (al, -1.0)):
+                for q in pi.parse_lineup(lu):
+                    pm_tot[q] = pm_tot.get(q, 0.0) + sg * pm
+                    pm_poss[q] = pm_poss.get(q, 0.0) + poss
     gr = {}
     pg = CACHE / "player_game_ratings.csv"
     if pg.exists():
@@ -973,6 +995,19 @@ def attach_live(players, season):
         for pid, x in g.groupby("PLAYER_ID"):
             m = float((x.g * x.poss).sum() / x.poss.sum())
             gr[int(pid)] = round(float(np.clip(6.6 + 1.15 * np.arcsinh(m / 6.0), 2.0, 10.0)), 1)
+    # players with real minutes but no projection row (rookies, call-ups, late signings)
+    # get a minimal live-only row so the live board and their player page show them
+    have = {p["pid"] for p in players if p["season"] == season}
+    last = played.sort_values("GAME_ID").groupby("PLAYER_ID").last()
+    added = 0
+    for pid, r in last.iterrows():
+        pid = int(pid)
+        if pid in have:
+            continue
+        players.append({"pid": pid, "season": season, "player": r.NAME, "team": r.TEAM,
+                        "min": int(agg.loc[pid].mins), "waa": 0.0, "modelType": "live",
+                        "predictive": True, "projSource": "live-only (no pre-season projection)"})
+        added += 1
     n = 0
     for p in players:
         if p["season"] != season or p["pid"] not in agg.index:
@@ -984,9 +1019,14 @@ def attach_live(players, season):
                      "fg": (round(a.fgm / a.fga, 3) if a.fga else None), "ft": (round(a.ftm / a.fta, 3) if a.fta else None),
                      "ratingNow": (round(now[p["pid"]], 2) if p["pid"] in now else None),
                      "ratingOpen": (round(opening[p["pid"]], 2) if p["pid"] in opening else None),
-                     "gameRating": gr.get(p["pid"])}
+                     "gameRating": gr.get(p["pid"]),
+                     "pm": (round(pm_tot[p["pid"]]) if p["pid"] in pm_tot else None),
+                     "pm100": (round(100 * pm_tot[p["pid"]] / pm_poss[p["pid"]], 1)
+                               if pm_poss.get(p["pid"], 0) > 0 else None),
+                     "min": int(a.mins)}
         n += 1
-    print(f"live {season}: box scores for {len(box)} games; season-so-far blocks on {n} player rows")
+    print(f"live {season}: box scores for {len(box)} games; season-so-far blocks on {n} player rows "
+          f"({added} live-only rows added)")
     return box
 
 
@@ -1606,6 +1646,7 @@ def main():
         "fantasy": fantasy,
         "diagnostics": diagnostics,
         "generated": pd.Timestamp.utcnow().strftime("%Y-%m-%d"),
+        "generatedAt": pd.Timestamp.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
     out = DASH / "data.js"
     out.write_text("window.BOOKER = " + json.dumps(payload, separators=(",", ":")) + ";\n")

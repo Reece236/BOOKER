@@ -8,7 +8,11 @@ Per game: possession-weighted mean over the player's stints; then each
 player-season is anchored (additive shift) so his poss-weighted season mean
 equals his season impact_total -- game ratings orbit the season rating.
 
-Output columns: season, GAME_ID, PLAYER_ID, poss, g  (g = per-100 impact that game)
+Output columns: season, GAME_ID, PLAYER_ID, poss, g  (g = per-100 impact that game), plus the
+breakdown shown on the site: act / exp = his lineups' net per 100 vs the net the ten players +
+home court predicted, k = possession shrink weight, base = the rating the game orbits
+(pre-game filter rating live; season rating + anchor shift otherwise).
+    g = base + k * (act - exp)          (before the +-45 clip)
 """
 from __future__ import annotations
 from pathlib import Path
@@ -72,15 +76,15 @@ def build(seasons=tuple(range(2018, 2028))):
             resid = float(r.Y) - ey
             for p in hl:
                 k = (gid_, p)
-                w, g = rows.get(k, (0.0, 0.0))
-                rows[k] = (w + r.POSS, g + r.POSS * (ri(p) + resid))
+                w, g, a, e = rows.get(k, (0.0, 0.0, 0.0, 0.0))
+                rows[k] = (w + r.POSS, g + r.POSS * (ri(p) + resid), a + r.POSS * float(r.Y), e + r.POSS * ey)
             for p in al:
                 k = (gid_, p)
-                w, g = rows.get(k, (0.0, 0.0))
-                rows[k] = (w + r.POSS, g + r.POSS * (ri(p) - resid))
+                w, g, a, e = rows.get(k, (0.0, 0.0, 0.0, 0.0))
+                rows[k] = (w + r.POSS, g + r.POSS * (ri(p) - resid), a - r.POSS * float(r.Y), e - r.POSS * ey)
         d = pd.DataFrame([{"season": s, "GAME_ID": gid, "PLAYER_ID": p,
-                           "poss": w, "g": v / w}
-                          for (gid, p), (w, v) in rows.items() if w >= MIN_POSS_GAME])
+                           "poss": w, "g": v / w, "act": a / w, "exp": e / w}
+                          for (gid, p), (w, v, a, e) in rows.items() if w >= MIN_POSS_GAME])
         if d.empty:
             print(f"  {s}: no usable stints, skipped")
             continue
@@ -93,12 +97,15 @@ def build(seasons=tuple(range(2018, 2028))):
                 if live else d.PLAYER_ID.map(imp).fillna(0.0))
         k = d.poss / (d.poss + P0)
         d["g"] = base + k * (d.g - base)
+        d["base"], d["k"] = base, k
         # anchor: player-season poss-weighted mean of REGULAR-SEASON games ==
         # season impact_total. Playoff games take the same shift but are NOT
         # part of the anchor -- their deviation from the season rating is the
         # playoff-rise/fall signal we want to measure, not calibrate away.
+        rnd = lambda d: d.assign(act=d.act.round(1), exp=d.exp.round(1), base=d.base.round(2), k=d.k.round(3))
         if live:                                   # no season rating to anchor to yet
             d["g"] = d.g.clip(-45, 45).round(1)
+            d = rnd(d)
             frames.append(d)
             print(f"  {s}: {len(d)} player-games, {d.GAME_ID.nunique()} games (live: pre-game filter anchor)")
             continue
@@ -109,8 +116,10 @@ def build(seasons=tuple(range(2018, 2028))):
         shift = {pid: imp[pid] - r.wg / r.w for pid, r in agg.iterrows()
                  if pid in imp and r.w > 0}
         d["g"] = d.g + d.PLAYER_ID.map(shift).fillna(0.0)
+        d["base"] = d.base + d.PLAYER_ID.map(shift).fillna(0.0)
         d = d.drop(columns=["_wg", "_reg"])
         d["g"] = d.g.clip(-45, 45).round(1)
+        d = rnd(d)
         frames.append(d)
         print(f"  {s}: {len(d)} player-games, {d.GAME_ID.nunique()} games")
     out = pd.concat(frames, ignore_index=True)

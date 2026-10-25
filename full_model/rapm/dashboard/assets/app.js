@@ -69,7 +69,7 @@
       $("#skill-bars").innerHTML = `<p class="result-note">No true-skill profile for this player-season (needs 500+ minutes).</p>`;
       return;
     }
-    if (note) note.textContent = `${seasonLabelFull(row.season)}`;
+    if (note) note.textContent = row.predictive ? "projected skills" : "";
     const order = SKILL_ORDER;
     const rows = order.filter((k) => row.skills[k]).map((k) => {
       const s = row.skills[k];
@@ -377,6 +377,56 @@
     return `<span title="BookerFormer Bayesian offense / defense rating per 100 possessions, with 95% credible interval. Intervals narrow as a player logs more minutes.">` +
            `${ci(r.bfOff100, r.sdOff)} / ${ci(r.bfDef100, r.sdDef)}</span>`;
   }
+  // ---- live season board: the in-progress season shows real games, not the projection ----
+  const LIVE_SEASON = (() => { const r = D.players.find((p) => p.live); return r ? r.season : null; })();
+  const XPTS = {};                       // pid -> pre-season expected points/game (D.xva)
+  if (D.xva && LIVE_SEASON) {
+    const C = Object.fromEntries(D.xva.cols.map((c, i) => [c, i]));
+    D.xva.rows.forEach((r) => { if (r[C.season] === LIVE_SEASON && r[C.e_pts] != null) XPTS[r[C.pid]] = r[C.e_pts]; });
+  }
+  // derived live fields (sortable keys). In-season BOOKER = pre-season BOOKER + the Kalman
+  // filter's move since the opener (the filter runs on the model per-100 scale, so the
+  // move is added to the displayed score rather than showing the raw filter state).
+  D.players.forEach((p) => {
+    const L = p.live; if (!L) return;
+    p._lgp = L.gp; p._lmin = L.min != null ? L.min : Math.round(L.gp * L.mpg);
+    p._lmpg = L.mpg; p._lpts = L.pts; p._lreb = L.reb; p._last = L.ast; p._ltpm = L.tpm; p._lfg = L.fg;
+    p._lpm = L.pm100; p._lpmTot = L.pm; p._lgr = L.gameRating;
+    p._ldelta = (L.ratingNow != null && L.ratingOpen != null) ? L.ratingNow - L.ratingOpen : null;
+    // live-only rows (rookies/call-ups with no projection): the prior is the filter's own
+    // opening value (replacement-level start), the "now" its current state
+    p._lpre = p.bookerScore != null ? p.bookerScore : L.ratingOpen;
+    p._lnow = p._lpre != null ? p._lpre + (p._ldelta || 0) : null;
+    p._lxpts = XPTS[p.pid] != null ? L.pts - XPTS[p.pid] : null;
+  });
+  const sgn = (v, d) => v == null ? "\u2014" : `<span class="${v >= 0 ? "pos" : "neg"}">${signed(v, d)}</span>`;
+  const n1 = (v) => v == null ? "\u2014" : (+v).toFixed(1);
+  const LIVE_COLS = [
+    { key: "_lrank", label: "#", text: true, cell: (r) => `<span class="rankcell" title="rank by in-season BOOKER">${r._lrank != null ? r._lrank : "\u2014"}</span>` },
+    LB_COLS[1], LB_COLS[2],
+    { key: "_lgp", label: "GP", cell: (r) => r._lgp },
+    { key: "_lmpg", label: "MPG", cell: (r) => n1(r._lmpg) },
+    { key: "_lpts", label: "PTS", cell: (r) => n1(r._lpts) },
+    { key: "_lxpts", label: "vs xPTS", cell: (r) => r._lxpts == null ? "\u2014"
+      : `<span class="${r._lxpts >= 0 ? "pos" : "neg"}" title="points/game minus the pre-season expectation (${n1(XPTS[r.pid])})">${signed(r._lxpts, 1)}</span>` },
+    { key: "_lreb", label: "REB", cell: (r) => n1(r._lreb) },
+    { key: "_last", label: "AST", cell: (r) => n1(r._last) },
+    { key: "_ltpm", label: "3PM", cell: (r) => n1(r._ltpm) },
+    { key: "_lfg", label: "FG%", cell: (r) => r._lfg == null ? "\u2014" : (100 * r._lfg).toFixed(1) },
+    { key: "_lpm", label: "Real +/-", cell: (r) => r._lpm == null ? "\u2014"
+      : `<span class="${r._lpm >= 0 ? "pos" : "neg"}" title="on-court net per 100 possessions this season (descriptive); total ${r._lpmTot != null ? signed(r._lpmTot, 0) : "\u2014"}">${signed(r._lpm, 1)}</span>` },
+    { key: "_lgr", label: "Game rtg", cell: (r) => r._lgr != null ? r._lgr.toFixed(1) : "\u2014" },
+    { key: "_lpre", label: "Preseason", cell: (r) => r._lpre == null ? "\u2014"
+      : `<span title="pre-season BOOKER projection (the prior)">${signed(r._lpre, 1)}</span>` },
+    { key: "_lnow", label: "BOOKER now", cell: (r) => r._lnow == null ? "\u2014"
+      : `<span class="${r._lnow >= 0 ? "pos" : "neg"}" title="pre-season BOOKER + the in-season filter's move since opening night"><b>${signed(r._lnow, 1)}</b></span>` },
+    { key: "_ldelta", label: "\u0394 vs prior", cell: (r) => r._ldelta == null ? "\u2014"
+      : `<span class="${r._ldelta >= 0 ? "pos" : "neg"}" title="how far real games have moved him from his pre-season prior">${signed(r._ldelta, 2)}</span>` },
+  ];
+  (function () {
+    D.players.filter((p) => p._lnow != null).sort((a, b) => b._lnow - a._lnow).forEach((p, i) => { p._lrank = i + 1; });
+  })();
+  const isLiveView = () => LIVE_SEASON != null && +$("#f-season").value === LIVE_SEASON;
   const lbSort = { key: "_waaRank", dir: 1 };   // default: blended value+rate rank (see #)
 
   function lbFilter() {
@@ -384,7 +434,9 @@
     const team = $("#f-team").value;
     const q = $("#f-search").value.trim().toLowerCase();
     const mn = +$("#f-minutes").value;
-    let rows = D.players.filter((p) => p.min >= mn);
+    const live = isLiveView();
+    let rows = live ? D.players.filter((p) => p.live && p._lmin >= mn)   // real minutes so far
+                    : D.players.filter((p) => p.min >= mn);
     // season filter always applies (search is scoped to the selected season; pick
     // "All seasons" to search across every year). Team is optional, so search still
     // works with no team selected.
@@ -406,25 +458,30 @@
     const rows = lbFilter();
     // forward-facing header: make it explicit when the board is a projection
     const sv = +$("#f-season").value;
+    const live = isLiveView();
+    const COLS = live ? LIVE_COLS : LB_COLS;
     const head = $("#view-leaderboard .page-head");
     if (head) {
-      head.textContent = (!isNaN(sv) && sv > lastFull)
+      head.textContent = live ? `${seasonLabel(sv)} so far \u00b7 real games`
+        : (!isNaN(sv) && sv > lastFull)
         ? `Projected Player Value · ${seasonLabel(sv)} (BOOKER-PROJ)`
         : "Player Wins Above Average";
     }
     const thead = $("#lb-table thead");
-    thead.innerHTML = "<tr>" + LB_COLS.map((c) => {
+    thead.innerHTML = "<tr>" + COLS.map((c) => {
       const arr = lbSort.key === c.key ? `<span class="arrow">${lbSort.dir < 0 ? "\u25BC" : "\u25B2"}</span>` : "";
       return `<th class="${c.text ? "col-text" : ""}" data-key="${c.key}">${c.label}${arr}</th>`;
     }).join("") + "</tr>";
     const tb = $("#lb-table tbody");
     tb.innerHTML = rows.slice(0, 400).map((r) =>
       `<tr class="clickable" data-pid="${r.pid}" data-season="${r.season}">` +
-      LB_COLS.map((c) => `<td class="${c.text ? "col-text" : ""}">${c.cell(r)}</td>`).join("") +
+      COLS.map((c) => `<td class="${c.text ? "col-text" : ""}">${c.cell(r)}</td>`).join("") +
       "</tr>").join("");
-    $("#lb-note").textContent =
-      `${rows.length.toLocaleString()} player-seasons` +
-      (rows.length > 400 ? " \u00b7 top 400" : "");
+    $("#lb-note").textContent = live
+      ? `${rows.length.toLocaleString()} players with real minutes (min. filter uses minutes played so far). ` +
+        "BOOKER now = pre-season prior + what the in-season filter has learned from real games; \u0394 vs prior is that move. Pick a later season for projections."
+      : `${rows.length.toLocaleString()} player-seasons` +
+        (rows.length > 400 ? " \u00b7 top 400" : "");
   }
   $("#lb-table thead").addEventListener("click", (e) => {
     const th = e.target.closest("th"); if (!th) return;
@@ -432,7 +489,7 @@
     if (lbSort.key === k) lbSort.dir *= -1;
     else {
       lbSort.key = k;
-      lbSort.dir = (k === "player" || k === "team" || k === "modelType" || k === "_waaRank") ? 1 : -1;
+      lbSort.dir = (k === "player" || k === "team" || k === "modelType" || k === "_waaRank" || k === "_lrank") ? 1 : -1;
     }
     renderLB();
   });
@@ -440,8 +497,16 @@
     const tr = e.target.closest("tr"); if (!tr) return;
     openPlayer(+tr.dataset.pid);
   });
-  ["#f-season", "#f-team", "#f-search"].forEach((s) =>
+  ["#f-team", "#f-search"].forEach((s) =>
     $(s).addEventListener("input", renderLB));
+  // the live board and the model boards use different columns: keep the sort key valid
+  // and drop the minutes floor to the live default when entering the live season
+  $("#f-season").addEventListener("input", () => {
+    const live = isLiveView(), keys = (live ? LIVE_COLS : LB_COLS).map((c) => c.key);
+    if (!keys.includes(lbSort.key)) { lbSort.key = live ? "_lrank" : "_waaRank"; lbSort.dir = 1; }
+    if (live && +$("#f-minutes").value > 100) { $("#f-minutes").value = 0; $("#f-minutes-val").textContent = "0"; }
+    renderLB();
+  });
   $("#f-minutes").addEventListener("input", (e) => {
     $("#f-minutes-val").textContent = e.target.value; renderLB();
   });
@@ -451,6 +516,10 @@
       D.seasons.slice().reverse().map((s) => `<option value="${s}">${seasonLabel(s)}</option>`).join("");
     // land on the upcoming season's projections (forward-facing default)
     $("#f-season").value = String(D.seasons.includes(lastFull + 1) ? lastFull + 1 : lastFull);
+    if (isLiveView()) {                      // live season: real games, ranked by in-season BOOKER
+      lbSort.key = "_lrank"; lbSort.dir = 1;
+      $("#f-minutes").value = 0; $("#f-minutes-val").textContent = "0";
+    }
     const teams = Array.from(new Set(D.players.map((p) => p.team))).sort();
     $("#f-team").innerHTML = `<option value="">All teams</option>` +
       teams.map((t) => `<option value="${t}">${t} \u2014 ${teamName(t)}</option>`).join("");
@@ -563,7 +632,9 @@
       <div class="s"><div class="k">STL / BLK / 3PM</div><div class="v">${L.stl} / ${L.blk} / ${L.tpm}</div></div>
       <div class="s"><div class="k">FG / FT</div><div class="v">${pct(L.fg)} / ${pct(L.ft)}</div></div>
       <div class="s"><div class="k">Avg game rating</div><div class="v">${L.gameRating != null ? L.gameRating : "\u2014"}</div></div>
-      <div class="s"><div class="k">In-season BOOKER</div><div class="v">${L.ratingNow != null ? signed(L.ratingNow, 2) : "\u2014"}${mv != null ? ` <small class="${mv >= 0 ? "pos" : "neg"}">(${signed(mv, 2)} since opener)</small>` : ""}</div></div>
+      <div class="s"><div class="k">Real +/-</div><div class="v" title="on-court net per 100 possessions this season">${L.pm100 != null ? `<span class="${L.pm100 >= 0 ? "pos" : "neg"}">${signed(L.pm100, 1)}</span>` : "\u2014"}${L.pm != null ? ` <small class="muted">(${signed(L.pm, 0)} total)</small>` : ""}</div></div>
+      <div class="s"><div class="k">BOOKER pre \u2192 now</div><div class="v">${r._lpre != null ? signed(r._lpre, 1) : "\u2014"} \u2192 <b>${r._lnow != null ? signed(r._lnow, 1) : "\u2014"}</b>${mv != null ? ` <small class="${mv >= 0 ? "pos" : "neg"}">(${signed(mv, 2)} vs prior)</small>` : ""}</div></div>
+      ${r._lxpts != null ? `<div class="s"><div class="k">PTS vs expected</div><div class="v"><span class="${r._lxpts >= 0 ? "pos" : "neg"}">${signed(r._lxpts, 1)}</span></div></div>` : ""}
       </div></div>`;
   }
   // per-season actual vs expected (pre-season, walk-forward) from D.xva
@@ -626,9 +697,23 @@
 
     // profile the most recent season with a true-skill breakdown; PBP rate skills run
     // through 2024-25, shooting through the latest season; fall back to the latest.
-    const rev = [...seasons].reverse();
-    const profSeason = rev.find((s) => hasSkills(s) && s.skills.playmaking) ||
-                       rev.find((s) => hasSkills(s)) || seasons[seasons.length - 1];
+    // default to the current season (the live 2026-27 row) when it has a profile, else the
+    // last real season; the dropdown switches to any other season (incl. projections)
+    const withSk = seasons.filter((s) => hasSkills(s));
+    const rev = [...withSk].reverse();
+    const profSeason = withSk.find((s) => s.season === (LIVE_SEASON || lastFull + 1)) ||
+                       rev.find((s) => !s.predictive && s.skills.playmaking) ||
+                       rev.find((s) => !s.predictive) || rev[0] || seasons[seasons.length - 1];
+    const ssel = $("#skill-season");
+    if (ssel) {
+      ssel.hidden = withSk.length < 2;
+      ssel.innerHTML = rev.map((s) => `<option value="${s.season}">${seasonLabel(s.season)}${s.predictive && s.season !== LIVE_SEASON ? " (proj)" : ""}</option>`).join("");
+      ssel.value = String(profSeason.season);
+      ssel.onchange = () => {
+        const r = withSk.find((s) => s.season === +ssel.value);
+        if (r) { renderSkillProfile(r); setupCompare(r); }
+      };
+    }
     renderSkillProfile(profSeason);
     setupCompare(profSeason);
     renderValueDerivation(profSeason);
@@ -2092,6 +2177,7 @@
    *  METHODOLOGY
    * ===================================================================== */
   function renderMethod() {
+    if (window.renderMethodPage) return window.renderMethodPage(D);   // assets/method.js
     $("#method-body").innerHTML = `
       <h2>How BOOKER WAA works</h2>
       <p>BOOKER estimates each player's two-way impact <em>in the context of who else is on the
@@ -2201,7 +2287,7 @@
     if (!FM.gameR) {
       FM.gameR = {};
       Object.keys(FM.pg).forEach((pid) => {
-        FM.pg[pid].forEach(([g, r]) => (FM.gameR[g] = FM.gameR[g] || []).push([+pid, r]));
+        FM.pg[pid].forEach((e) => (FM.gameR[e[0]] = FM.gameR[e[0]] || []).push([+pid, e[1], e]));
       });
     }
     return FM.gameR[gi] || [];
@@ -2323,14 +2409,14 @@
       const rows = rs.filter(([pid]) => (bx[pid] ? bx[pid][2] : (rowOf(pid) || {}).team) === ab);
       return `<div class="rating-list" style="flex:1;min-width:260px">
         <div class="rl-head">${tmono(ab)} ${teamName(ab)}</div>` +
-        rows.map(([pid, r]) => {
-          const p = rowOf(pid), b = bx[pid];
-          return `<div class="rl-row" data-pid="${pid}"><span class="nm">${p ? p.player : (b ? b[1] : pid)}</span>` +
+        rows.map(([pid, r, e]) => {
+          const p = rowOf(pid), b = bx[pid], w = whyRating(e);
+          return `<div class="rl-row" data-pid="${pid}"${w ? ` title="${w.text}"` : ""}><span class="nm">${p ? p.player : (b ? b[1] : pid)}</span>` +
             `${pid === best ? `<span class="motm">MOTM</span>` : ""}<span class="mn">${b ? `${b[4]} min, ${b[5]}-${b[6]}-${b[7]}` : ""}</span>${rbadge(r)}</div>`;
         }).join("") + `</div>`;
     };
     return `<div style="display:flex;gap:12px;flex-wrap:wrap">${side(g.home)}${side(g.away)}</div>
-      <p class="result-note">Rating = the game's leave-one-out lineup impact on a 0\u201310 scale (6.6 = league-average game). MOTM = highest-rated player on the floor.</p>`;
+      <p class="result-note">Rating = the game's leave-one-out lineup impact on a 0\u201310 scale (6.6 = league-average game): how his lineups did versus what the other nine predicted, not his box score. Hover a player (or open his page) for the breakdown. MOTM = highest-rated player on the floor.</p>`;
   }
   function matchPreviewHtml(g) {
     const done = g.hPts != null;
@@ -2566,21 +2652,63 @@
   $("#team-back").addEventListener("click", () => routeView("teams"));
 
   /* ---- player match strip (FotMob per-game badges) ------------------------- */
+  // "why this rating": e = [gi, r10, act, exp, base, k, poss] (breakdown on recent seasons)
+  function whyRating(e) {
+    if (!e || e.length < 7) return null;
+    const [, r, act, exp, base, k, poss] = e;
+    const beyond = act - exp;
+    return { r, act, exp, beyond, base, k, poss, g: base + k * beyond,
+      text: `His lineups ${signed(act, 1)}/100 vs ${signed(exp, 1)} expected from the ten players + home court ` +
+            `= ${signed(beyond, 1)} beyond expectation; one game counts ${Math.round(100 * k)}% (${poss} poss) ` +
+            `toward his ${signed(base, 1)} baseline \u2192 ${signed(base + k * beyond, 1)}/100 = ${r.toFixed(1)}. Box score is not an input.` };
+  }
   function fmPlayerMatches(pid) {
     const panel = $("#player-matches-panel");
     const entries = FM.pg[pid];
     if (!entries || !entries.length) { panel.hidden = true; return; }
     panel.hidden = false;
-    const cells = entries.slice(-30).reverse().map(([gi, r]) => {
+    const p = rowOf(pid);
+    const sideOf = (g) => { const b = boxOf(g); const me = b && b.find((x) => x[0] === pid);
+      return me ? me[2] : (p && p.team); };
+    const cells = entries.slice(-30).reverse().map((e) => {
+      const [gi, r] = e;
       const g = FM.games[gi]; if (!g) return "";
-      const p = rowOf(pid);
-      const mine = p && p.team === g.home;
+      const mine = sideOf(g) === g.home;
       const opp = mine ? g.away : g.home;
-      return `<div class="pm-cell" data-gi="${gi}">
+      const w = whyRating(e);
+      return `<div class="pm-cell" data-gi="${gi}"${w ? ` title="${w.text}"` : ""}>
         <div class="opp">${mine ? "vs" : "@"} ${opp}</div>${rbadge(r)}
         <div class="dt">${dHuman(g.date)}</div></div>`;
     }).join("");
+    // breakdown table for the most recent games that carry components
+    const rec = entries.filter((e) => e.length >= 7).slice(-12).reverse();
+    let why = "";
+    if (rec.length) {
+      why = `<details class="why-rating"${FM.whyOpen ? " open" : ""}><summary>Why these ratings? Breakdown of the last ${rec.length} games</summary>
+        <p class="result-note">Game ratings measure <b>lineup impact</b>, not the box score: how his lineups did per 100 possessions
+        versus what the ten players on the floor (plus home court) predicted. One game is noisy, so it only moves him part of the way
+        from his baseline (more possessions \u2192 more weight). Big scoring nights rate highly only when the team actually outscored expectations with him on the floor.</p>
+        <div class="table-scroll"><table class="grid"><thead><tr><th class="col-text">Game</th><th class="col-text">Box</th>
+        <th title="his lineups' net per 100">On-court</th><th title="net the ten players + home court predicted">Expected</th>
+        <th>Beyond</th><th title="share of the deviation counted (possessions)">Weight</th><th>Baseline</th><th>Rating</th></tr></thead><tbody>` +
+        rec.map((e) => {
+          const g = FM.games[e[0]]; if (!g) return "";
+          const w = whyRating(e), b = (boxOf(g) || []).find((x) => x[0] === pid);
+          const mine = sideOf(g) === g.home, opp = mine ? g.away : g.home;
+          const res = g.hPts != null ? ((mine ? g.hPts > g.aPts : g.aPts > g.hPts) ? "W " : "L ") +
+            (mine ? `${g.hPts}-${g.aPts}` : `${g.aPts}-${g.hPts}`) : "";
+          return `<tr><td class="col-text">${dHuman(g.date)} ${mine ? "vs" : "@"} ${opp} <small class="muted">${res}</small></td>` +
+            `<td class="col-text">${b ? `${b[4]} min, ${b[5]}-${b[6]}-${b[7]}` : "\u2014"}</td>` +
+            `<td class="${w.act >= 0 ? "pos" : "neg"}">${signed(w.act, 1)}</td><td>${signed(w.exp, 1)}</td>` +
+            `<td class="${w.beyond >= 0 ? "pos" : "neg"}"><b>${signed(w.beyond, 1)}</b></td>` +
+            `<td>${Math.round(100 * w.k)}% <small class="muted">${w.poss}p</small></td><td>${signed(w.base, 1)}</td><td>${rbadge(w.r)}</td></tr>`;
+        }).join("") + `</tbody></table></div></details>`;
+    }
     $("#player-matches").innerHTML = cells;
+    let wb = $("#player-why");
+    if (!wb) { wb = document.createElement("div"); wb.id = "player-why"; $("#player-matches").after(wb); }
+    wb.innerHTML = why;
+    const dt = wb.querySelector("details"); if (dt) dt.addEventListener("toggle", () => { FM.whyOpen = dt.open; });
   }
   $("#player-matches").addEventListener("click", (e) => {
     const c = e.target.closest(".pm-cell"); if (c) openMatch(+c.dataset.gi);
@@ -2723,4 +2851,13 @@
   $("#foot-note").textContent =
     `BOOKER \u00b7 ${D.players.length.toLocaleString()} player-seasons \u00b7 ` +
     `${seasonLabel(D.seasons[0])} to ${seasonLabel(latest)} \u00b7 built ${D.generated}`;
+  // site-wide "last updated" stamp (data build time, shown in the reader's time zone)
+  (function () {
+    const el = $("#site-foot"); if (!el) return;
+    const t = D.generatedAt ? new Date(D.generatedAt) : null;
+    const when = t && !isNaN(t) ? t.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric",
+      hour: "numeric", minute: "2-digit", timeZoneName: "short" }) : D.generated;
+    const played = (FM.games || []).filter((g) => g.hPts != null && g.season === (LIVE_SEASON || latest)).map((g) => g.date).sort();
+    el.innerHTML = `Last updated <b>${when}</b>` + (played.length ? ` \u00b7 games through ${dHuman(played[played.length - 1])}` : "");
+  })();
 })();
