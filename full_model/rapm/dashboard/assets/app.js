@@ -2827,15 +2827,18 @@
     if (!D.draft) { $("#view-draft .note").textContent = "Draft data not available in this build."; return; }
     if (!drInit) {
       drInit = true;
-      // picks whose four-season window hasn't started (this year's rookies) are PENDING:
+      // picks whose window hasn't started (this year's rookies) are PENDING:
       // no value yet, so they stay out of surplus totals, steals/misses, rankings and the
       // chart. Link them to their live rows by name (the draft feed has no id for them yet).
       const norm = (x) => (x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]/g, "");
       const liveByName = {}; D.players.forEach((q) => { if (q.live) liveByName[norm(q.player)] = q.pid; });
-      DR().forEach((p) => {
-        p.pending = p.seasons === 0 && p.year >= D.draft.lastObserved;
-        if (!p.pid && liveByName[norm(p.player)]) p.pid = liveByName[norm(p.player)];
-        if (p.pending) { p._value = p.value; p.value = null; p.surplus = null; }
+      DR().forEach((p) => { if (!p.pid && liveByName[norm(p.player)]) p.pid = liveByName[norm(p.player)]; });
+      drApplyWindow(D.draft.window || 7);
+      $("#dr-win").value = String(D.draft.window || 7);
+      $("#dr-win").addEventListener("change", () => {
+        drApplyWindow(+$("#dr-win").value);
+        const act = $("#view-draft [data-preset].on"); drPreset(act ? act.dataset.preset : "complete");
+        drawDraftClass(); drawDraftRank();
       });
       const years = Array.from(new Set(DR().map((p) => p.year))).sort((a, b) => b - a);
       $("#dr-year").innerHTML = `<option value="all">All classes</option>` + years.map((y) => `<option value="${y}">${y}</option>`).join("");
@@ -2855,9 +2858,19 @@
     }
     drawDraftClass(); drawDraftRank();
   }
+  // switch the valuation window (4 = rookie scale, 7 = team control) from the per-window block
+  function drApplyWindow(W) {
+    FM.drW = W;
+    DR().forEach((p) => {
+      const b = p.byW && p.byW[String(W)];
+      if (b) Object.assign(p, b);
+      p.pending = p.seasons === 0 && p.year >= D.draft.lastObserved;
+      if (p.pending) { p.value = null; p.surplus = null; }
+    });
+  }
   function drPreset(k) {
     const ys = DR().map((p) => p.year), lo = Math.max(2014, Math.min(...ys)), hi = Math.max(...ys);
-    const lastComplete = D.draft.lastObserved - D.draft.window;
+    const lastComplete = D.draft.lastObserved - (FM.drW || D.draft.window);
     if (k === "recent") { $("#dr-from").value = 2019; $("#dr-to").value = hi - 1; $("#dr-proj").checked = true; }
     if (k === "complete") { $("#dr-from").value = lo; $("#dr-to").value = lastComplete; $("#dr-proj").checked = false; }
     if (k === "all") { $("#dr-from").value = lo; $("#dr-to").value = hi - 1; $("#dr-proj").checked = true; }
@@ -2909,7 +2922,7 @@
       { k: "college", label: "From", text: true, cell: (p) => `<small>${p.college || "\u2014"}</small>` },
       { k: "gm", label: "GM", text: true, cell: (p) => `<small>${p.gm || "\u2014"}</small>` },
       { k: "seasons", label: "Seasons", cell: (p) => p.seasons },
-      { k: "value", label: "Value", title: "wins above replacement over the first four seasons", cell: (p) => p.pending ? `<i class="muted">pending</i>` : `${drFmt(p.value)}${p.projShare > 0 ? ` <i class="muted">proj</i>` : ""}` },
+      { k: "value", label: "Value", title: "wins above replacement over the window (see Window)", cell: (p) => p.pending ? `<i class="muted">pending</i>` : `${drFmt(p.value)}${p.projShare > 0 ? ` <i class="muted">proj</i>` : ""}` },
       { k: "expected", label: "Expected", title: "what this slot typically produces", cell: (p) => p.expected.toFixed(1) },
       { k: "surplus", label: "Surplus", cell: (p) => p.surplus == null ? "\u2014" : `<b class="${p.surplus > 0 ? "pos" : p.surplus < 0 ? "neg" : ""}">${drFmt(p.surplus)}</b>` },
       { k: "currentBooker", label: "BOOKER now", cell: (p) => p.currentBooker == null ? "\u2014" : signed(p.currentBooker, 1) },
@@ -2927,7 +2940,7 @@
     const top = sc.slice().sort((a, b) => b.value - a.value)[0];
     const chip = (k, p, v) => p ? `<div class="s"><div class="k">${k}</div><div class="v">${p.pid ? `<a href="#" data-pid="${p.pid}">${p.player}</a>` : p.player}
       <small class="muted">${all ? p.year + " " : ""}#${p.pick} ${p.team}, ${v}</small></div></div>` : "";
-    const pendNote = nPend ? `<p class="result-note">${nPend} pick${nPend > 1 ? "s" : ""} pending: the four-season window starts this season, so there is no value or surplus yet.` +
+    const pendNote = nPend ? `<p class="result-note">${nPend} pick${nPend > 1 ? "s" : ""} pending: the window starts this season, so there is no value or surplus yet.` +
       `${rows.some((p) => p.pending && p.pid && drLive()[p.pid]) ? " Live columns show how the rookies have started." : ""}</p>` : "";
     $("#dr-summary").innerHTML = !sc.length ? pendNote : `<div class="ph-stat">
       <div class="s"><div class="k">Picks</div><div class="v">${rows.length}</div></div>
@@ -2954,7 +2967,7 @@
         plugins: { legend: { position: "bottom", labels: { boxWidth: 10, usePointStyle: true } },
           tooltip: { callbacks: { label: (c) => c.raw.p ? `${c.raw.p.player} (${c.raw.p.year} #${c.raw.p.pick}, ${c.raw.p.team}): value ${drFmt(c.raw.p.value)}, surplus ${drFmt(c.raw.p.surplus)}` : `expected ${c.raw.y.toFixed(1)}` } } },
         scales: { x: { type: "linear", min: 0, max: 61, title: { display: true, text: "Pick" }, grid: { color: COL.grid } },
-                  y: { title: { display: true, text: "Value (WAR, first 4 seasons)" }, grid: { color: COL.grid } } },
+                  y: { title: { display: true, text: `Value (WAR, first ${FM.drW || 7} seasons)` }, grid: { color: COL.grid } } },
         onClick: (e, els) => { const el = els.find((x) => x.datasetIndex === 0); if (el) { const p = pts[el.index].p; if (p.pid) openPlayer(p.pid); } } },
     });
   }

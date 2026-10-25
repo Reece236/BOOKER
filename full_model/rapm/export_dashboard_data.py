@@ -698,7 +698,9 @@ def project_skill_profiles(players, age_of):
     return players
 
 
-DRAFT_WINDOW = 4          # seasons after the draft: the rookie-scale window
+DRAFT_WINDOWS = (4, 7)    # seasons after the draft: 4 = rookie scale, 7 = team control (RFA years)
+DRAFT_DEFAULT = 7         # control window shown by default: a team keeps a player it wants ~7 years
+DRAFT_WINDOW = DRAFT_DEFAULT
 DRAFT_REPL = 3.9          # replacement level, pts/100 below average. MEASURED (forecast/
                           # replacement_level.py): fringe players (<500 min) produce -3.9 (se .14)
                           # per 100 in competitive possessions, pooled 2018-26 -- their own shrunk
@@ -720,8 +722,10 @@ def build_draft(players, kpm, last_obs=2026):
 
     value    = wins above replacement in seasons draft+1 .. draft+4, each season
                max(waa + DRAFT_REPL*kpm*min, DRAFT_FLOOR*kpm*min): never negative, and any real
-               playing time is worth something; a season with no NBA row counts as 0. Seasons after `last_obs` use BOOKER's forward projections
-               (flagged in `projShare`).
+               playing time is worth something; seasons with real minutes but no rated row
+               (<~250 min) earn the floor; a season with no NBA minutes counts as 0. Seasons
+               after `last_obs` use BOOKER's forward projections (flagged in `projShare`),
+               scaled for measured league attrition beyond the next season (RET).
     expected = strictly decreasing slot curve (power law + linear-to-zero at #61) fit on classes whose window
                is fully observed (2014 .. last_obs-4). surplus = value - expected.
     gm       = top executive in office for the drafting team on draft night (June 25).
@@ -783,24 +787,71 @@ def build_draft(players, kpm, last_obs=2026):
             leg_scale * (float(r["waa"]) + DRAFT_REPL * kpm * mn) if r.get("waa") is not None else None)
         return None if raw is None else max(raw, DRAFT_FLOOR * kpm * mn), im is None
 
+    # SURVIVORSHIP GAP FIX (2026-10-25): rated rows need ~250 min, so a window season with a
+    # few hundred real NBA minutes (and picks who only ever played such seasons) used to count
+    # as 0. Every logged minute now earns the floor, from the stint-built minute files that
+    # cover every player who played; those files also match picks that never got a rated row.
+    raw_min, raw_name = {}, {}
+    for s_ in range(2015, last_obs + 1):
+        fp = CACHE / f"players_{s_}.csv"
+        if fp.exists():
+            for q, nm_, mn_ in pd.read_csv(fp, usecols=["PLAYER_ID", "NAME", "MINUTES"]).itertuples(index=False):
+                raw_min[(int(q), s_)] = raw_min.get((int(q), s_), 0.0) + float(mn_)
+                raw_name.setdefault(pi.norm_name(nm_), set()).add(int(q))
+    first_raw = {}
+    for (q, s_) in raw_min:
+        first_raw[q] = min(first_raw.get(q, 9999), s_)
+    # ATTRITION for projected seasons: forward rows carry flat projected minutes for every
+    # rostered player, i.e. assume nobody leaves the league. Measured on fully observed
+    # classes (2015 .. last_obs-4): year-over-year minutes retention of players who played in
+    # the earlier season (exits count as 0), by pick tier. The year-1 projection (next season)
+    # comes from the minutes model; each season after it is scaled by retention^(h-1).
+    def _tier(pk):
+        return 0 if pk <= 14 else (1 if pk <= 30 else 2)
+    num, den = [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]
+    for d in dh.itertuples():
+        if not (2014 <= d.draft_year <= last_obs - 2):
+            continue
+        q = _match(d.player, d.draft_year)
+        if q is None:
+            continue
+        for t_ in range(d.draft_year + 2, min(d.draft_year + max(DRAFT_WINDOWS), last_obs)):
+            m0, m1 = raw_min.get((q, t_), 0.0), raw_min.get((q, t_ + 1), 0.0)
+            if m0 > 0:
+                num[_tier(d.pick)] += m1; den[_tier(d.pick)] += m0
+    RET = [min(1.0, num[i] / den[i]) if den[i] > 0 else 1.0 for i in range(3)]
+    n_floor = n_rawmatch = 0
+    max_proj = max(r["season"] for r in players)          # last season with forward rows
+    WIN = max(DRAFT_WINDOWS)
     out = []
     for d in dh.itertuples():
         pid = _match(d.player, d.draft_year)
-        seasons = range(d.draft_year + 1, d.draft_year + 1 + DRAFT_WINDOW)
-        val = proj = 0.0
-        played = 0
-        legacy = False
-        for s in seasons:
+        if pid is None:
+            c = [q for q in raw_name.get(pi.norm_name(d.player), ()) if first_raw.get(q, 0) > d.draft_year]
+            if len(c) == 1:
+                pid = c[0]; n_rawmatch += 1
+        # per-season value over the longest window; kind: 0 none, 1 observed, 2 projected
+        vals, kind, legs = [], [], []
+        last_w = None
+        for s in range(d.draft_year + 1, d.draft_year + 1 + WIN):
             r = rows_by.get(pid, {}).get(s) if pid is not None else None
+            w, kd, leg = 0.0, 0, False
             if r is None:
-                continue
-            w, leg = _season_value(r)
-            if w is None:
-                continue
-            legacy |= leg
-            val += w; played += 1
-            if s > last_obs:
-                proj += w
+                mn_ = raw_min.get((pid, s), 0.0) if pid is not None else 0.0
+                if mn_ > 0 and s <= last_obs:          # real minutes, no rated row -> floor
+                    w, kd = DRAFT_FLOOR * kpm * mn_, 1; n_floor += 1
+                elif s > max_proj and last_w is not None:
+                    # past the forward rows: carry his last projected season, decayed by attrition
+                    w, kd = last_w * RET[_tier(d.pick)] ** (s - max_proj), 2
+            else:
+                w0, leg = _season_value(r)
+                if w0 is not None:
+                    w, kd = w0, (2 if s > last_obs else 1)
+                    if s > last_obs + 1:                 # beyond the minutes model's horizon
+                        w *= RET[_tier(d.pick)] ** (s - last_obs - 1)
+                    if s == max_proj and kd == 2:
+                        last_w = w
+            vals.append(w); kind.append(kd); legs.append(leg)
         cur = None
         if pid is not None and rows_by.get(pid):
             obs = [s for s in rows_by[pid] if s <= last_obs]
@@ -814,36 +865,51 @@ def build_draft(players, kpm, last_obs=2026):
             team, via = first["team"], d.team
         date = DRAFT_DATES.get(int(d.draft_year), f"{d.draft_year}-06-25")
         g = ex[(ex.team == team) & (ex.start <= date) & (ex.end >= date)]
-        out.append({"year": int(d.draft_year), "pick": int(d.pick), "team": team, "draftedBy": via, "player": d.player,
-                    "pid": pid, "value": round(val, 2), "seasons": played,
-                    "projShare": round(proj / val, 2) if val > 0 else (1.0 if d.draft_year + DRAFT_WINDOW > last_obs else 0.0),
-                    "complete": bool(d.draft_year >= 2014 and d.draft_year + DRAFT_WINDOW <= last_obs),
-                    "legacy": bool(legacy or d.draft_year + 1 < 2017),   # class-level: window touches pre-BF seasons
-                    "gm": g.exec.iloc[-1] if len(g) else None, "currentBooker": cur,
-                    "college": d.college if isinstance(d.college, str) else None})
-    D = pd.DataFrame(out)
-    fit = D[D.complete & ~D.legacy]           # curve on classes valued entirely with BF ratings
-    # expected value by slot: power law (the steep first round) + a linear term that runs to 0
-    # at pick 61 (late second-rounders mostly never play). All coefficients >= 0 => STRICTLY
-    # DECREASING in pick: a miss at #19 always costs more than a miss at #45, and #60's
-    # expectation is near zero. Fit to the per-slot means (each slot weighted equally, so the
-    # 27 top-3 picks don't dictate the tail).
+        rec = {"year": int(d.draft_year), "pick": int(d.pick), "team": team, "draftedBy": via, "player": d.player,
+               "pid": pid, "gm": g.exec.iloc[-1] if len(g) else None, "currentBooker": cur,
+               "college": d.college if isinstance(d.college, str) else None, "byW": {}}
+        for W in DRAFT_WINDOWS:
+            v = sum(vals[:W]); pv = sum(x for x, k_ in zip(vals[:W], kind[:W]) if k_ == 2)
+            rec["byW"][W] = {"value": round(v, 2), "seasons": int(sum(1 for k_ in kind[:W] if k_ == 1)),
+                             "projShare": round(pv / v, 2) if v > 0 else (1.0 if d.draft_year + W > last_obs else 0.0),
+                             # complete: every window season observed and inside the minute files (2015+)
+                             "complete": bool(d.draft_year + 1 >= 2015 and d.draft_year + W <= last_obs),
+                             "legacy": bool(any(legs[:W]) or d.draft_year + 1 < 2017)}
+        out.append(rec)
+    # expected value by slot, fitted separately for each window: power law (the steep first
+    # round) + a linear term that runs to 0 at pick 61. All coefficients >= 0 => STRICTLY
+    # DECREASING in pick. Fit to the per-slot means of fully observed classes (each slot
+    # weighted equally). The 4-yr curve uses BookerFormer-only classes (2016+); the 7-yr curve
+    # needs classes 2014-2019 to be fully observed, so it includes the 2015-16 seasons on the
+    # legacy WAA scale (rescaled on the 2017 overlap).
     curve = lambda x, a, k, b, c: a * (x + k) ** (-b) + c * (61.0 - x) / 60.0 - a * (61.0 + k) ** (-b)
-    sm = fit.groupby("pick").value.mean()
-    (a, k, b, c), _ = curve_fit(curve, sm.index.values.astype(float), sm.values, p0=[30.0, 1.0, 1.0, 1.0],
-                                bounds=([0, 0, 0.05, 0], [1e9, 60, 8, 20]), maxfev=200000)
-    D["expected"] = curve(D.pick.values, a, k, b, c).round(2)
-    D["surplus"] = (D.value - D.expected).round(2)
-    bins = [(1, 3), (4, 10), (11, 20), (21, 30), (31, 45), (46, 60)]
-    print(f"draft: {len(D)} picks {D.year.min()}-{D.year.max()}; slot curve {a:.2f}*(pick+{k:.2f})^-{b:.3f}+{c:.2f}: "
-          + ", ".join(f"#{q} {curve(q, a, k, b, c):.2f}" for q in (1, 5, 10, 19, 30, 45, 60))
-          + " | complete-class bin means " + ", ".join(f"{lo}-{hi} {fit[(fit.pick >= lo) & (fit.pick <= hi)].value.mean():.2f}" for lo, hi in bins)
-          + f"; mapped {D.pid.notna().mean():.0%} to player ids; legacy-scale {leg_scale:.2f} "
-          f"({int(D.legacy.sum())} picks touch pre-2017 seasons)")
+    curves, info = {}, []
+    for W in DRAFT_WINDOWS:
+        F = pd.DataFrame([{"pick": o["pick"], "value": o["byW"][W]["value"]} for o in out
+                          if o["byW"][W]["complete"] and (W > 4 or not o["byW"][W]["legacy"])])
+        sm = F.groupby("pick").value.mean()
+        (a, k, b, c), _ = curve_fit(curve, sm.index.values.astype(float), sm.values, p0=[30.0, 1.0, 1.0, 1.0],
+                                    bounds=([0, 0, 0.05, 0], [1e9, 60, 8, 20]), maxfev=200000)
+        curves[W] = {"a": round(float(a), 3), "k": round(float(k), 3), "b": round(float(b), 4), "c": round(float(c), 3),
+                     "nFit": int(len(F))}
+        for o in out:
+            e = float(curve(o["pick"], a, k, b, c)); o["byW"][W]["expected"] = round(e, 2)
+            o["byW"][W]["surplus"] = round(o["byW"][W]["value"] - e, 2)
+        info.append(f"{W}-yr curve on {len(F)} picks: " + ", ".join(f"#{q} {curve(q, a, k, b, c):.2f}" for q in (1, 5, 10, 19, 30, 45, 60)))
+    # flat fields = the default window (the page can switch windows client-side)
+    for o in out:
+        o.update(o["byW"][DRAFT_DEFAULT])
+        o["byW"] = {str(W): {kk: o["byW"][W][kk] for kk in ("value", "seasons", "projShare", "complete", "expected", "surplus")}
+                    for W in DRAFT_WINDOWS}
+    D = pd.DataFrame(out)
+    print(f"draft: {len(D)} picks {D.year.min()}-{D.year.max()}; " + " | ".join(info)
+          + f"; mapped {D.pid.notna().mean():.0%} to player ids; legacy-scale {leg_scale:.2f}; "
+          f"low-minute seasons credited at the floor: {n_floor}; picks matched via minute files: {n_rawmatch}; "
+          "retention by tier (1-14/15-30/31-60) " + "/".join(f"{x:.3f}" for x in RET))
     D = D.replace({np.nan: None})
-    return {"picks": D.to_dict("records"), "window": DRAFT_WINDOW, "lastObserved": last_obs,
-            "curve": {"a": round(float(a), 3), "k": round(float(k), 3), "b": round(float(b), 4), "c": round(float(c), 3),
-                      "form": "a*(pick+k)^-b + c*(61-pick)/60 - a*(61+k)^-b"}, "floor": DRAFT_FLOOR}
+    return {"picks": D.to_dict("records"), "window": DRAFT_DEFAULT, "windows": list(DRAFT_WINDOWS),
+            "lastObserved": last_obs, "curves": {str(W): v for W, v in curves.items()},
+            "form": "a*(pick+k)^-b + c*(61-pick)/60 - a*(61+k)^-b", "floor": DRAFT_FLOOR}
 
 
 def build_movers():

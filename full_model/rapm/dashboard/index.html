@@ -329,16 +329,23 @@
   <!-- DRAFT ------------------------------------------------------------ -->
   <section id="view-draft" class="view" hidden>
     <h2 class="page-head">Draft</h2>
-    <p class="note">Every pick scored by what he gave his team in his first four seasons, against what that draft slot usually produces.</p>
+    <p class="note">Every pick scored by what he gave his team over the years it controls him, against what that draft slot usually produces.</p>
+    <div class="controls"><label>Window <select id="dr-win">
+      <option value="7">7 seasons: team control (rookie deal + restricted FA)</option>
+      <option value="4">4 seasons: rookie-scale contract</option></select></label></div>
     <details class="dr-how"><summary>How picks are scored</summary>
-    <p class="note">Value = wins above replacement in a pick's first four NBA seasons (BOOKER). Replacement level is
+    <p class="note">Value = wins above replacement over a pick's first N NBA seasons (BOOKER): 7 by default, the years a
+      team can keep a player it wants (four on the rookie scale, then restricted free agency lets it match any offer);
+      switch to 4 for the rookie contract alone. Value is on-court wins, not net of salary. Replacement level is
       measured: fringe players (under 500 minutes) produce about -3.9 points per 100 below average when
       they play competitive minutes. A season is never negative: any minutes played count as at least slightly above replacement (the team chose
       him over a free alternative), and a player who never plays is worth zero. Surplus = value minus
       what that slot typically produces; the expected value falls with every pick, so a miss at #19
       costs far more than a miss at #55. Credit goes to the team the player debuted with
       (draft-night trades followed) and to the executive in charge on draft night. Recent classes
-      finish their four-year window with BOOKER projections, marked <i>proj</i>; this year's rookies are <i>pending</i>
+      finish their window with BOOKER projections, marked <i>proj</i>; projected seasons beyond next year are scaled
+      down by the league attrition measured on past classes (players who leave the league count as 0), and seasons
+      past the projection horizon carry the last projection forward with the same decay. This year's rookies are <i>pending</i>
       until their window starts.</p></details>
     <h3 class="sub-head">Draft classes</h3>
     <div class="controls">
