@@ -965,7 +965,7 @@ def attach_live(players, season):
                                            reb=("reb", "sum"), ast=("ast", "sum"), stl=("stl", "sum"), blk=("blk", "sum"),
                                            tpm=("tpm", "sum"), fgm=("fgm", "sum"), fga=("fga", "sum"),
                                            ftm=("ftm", "sum"), fta=("fta", "sum"))
-    now, opening = {}, {}
+    now, opening, now_od, open_od = {}, {}, {}, {}
     sp = CACHE / f"seq_players_{season}.parquet"
     if sp.exists():
         S = pd.read_parquet(sp).sort_values("date")
@@ -975,6 +975,9 @@ def attach_live(players, season):
         nxt = S[S.date > last] if last else S
         now = nxt.groupby("PLAYER_ID").v.first().to_dict()
         opening = S.groupby("PLAYER_ID").v.first().to_dict()
+        # offense / defense halves of the filter state (exact in-season off/def split)
+        now_od = nxt.groupby("PLAYER_ID")[["o", "d"]].first().to_dict("index")
+        open_od = S.groupby("PLAYER_ID")[["o", "d"]].first().to_dict("index")
     # real +/- so far: on-court point margin (total) and net per 100 possessions, from the
     # season's stints (PLUS_MINUS is the home margin over the stint)
     pm_tot, pm_poss = {}, {}
@@ -1024,6 +1027,10 @@ def attach_live(players, season):
                      "pm100": (round(100 * pm_tot[p["pid"]] / pm_poss[p["pid"]], 1)
                                if pm_poss.get(p["pid"], 0) > 0 else None),
                      "min": int(a.mins)}
+        q = p["pid"]
+        if q in now_od and q in open_od:
+            p["live"].update({"nowO": round(float(now_od[q]["o"]), 2), "nowD": round(float(now_od[q]["d"]), 2),
+                              "openO": round(float(open_od[q]["o"]), 2), "openD": round(float(open_od[q]["d"]), 2)})
         n += 1
     print(f"live {season}: box scores for {len(box)} games; season-so-far blocks on {n} player rows "
           f"({added} live-only rows added)")

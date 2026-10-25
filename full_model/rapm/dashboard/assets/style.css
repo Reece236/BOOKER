@@ -619,3 +619,13 @@ tr.me td{background:rgba(31,92,67,.08)}
 @media (max-width:640px){ .st-head.st-live,.st-row.st-live{grid-template-columns:22px minmax(0,1fr) 28px 28px 44px 48px}
   .st-head.st-live span:nth-child(6){display:block}
   .st-head.st-live span:nth-child(7),.st-row.st-live .netcol{display:none} }
+
+/* draft page */
+#view-draft .sortable thead th{cursor:pointer; user-select:none}
+#view-draft .sortable thead th:hover{color:var(--ink)}
+.dr-summary{margin:6px 0 12px}
+.dr-summary .v small{display:block; font-weight:400}
+.dr-chart-panel{margin-bottom:10px}
+.dr-how summary{cursor:pointer; font-size:13px; color:var(--ink-2); margin:-4px 0 8px}
+.dr-summary .ph-stat{display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:10px 16px}
+@media (max-width:760px){ .dr-summary .ph-stat{grid-template-columns:1fr 1fr} }

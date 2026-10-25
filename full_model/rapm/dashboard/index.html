@@ -329,6 +329,8 @@
   <!-- DRAFT ------------------------------------------------------------ -->
   <section id="view-draft" class="view" hidden>
     <h2 class="page-head">Draft</h2>
+    <p class="note">Every pick scored by what he gave his team in his first four seasons, against what that draft slot usually produces.</p>
+    <details class="dr-how"><summary>How picks are scored</summary>
     <p class="note">Value = wins above replacement in a pick's first four NBA seasons (BOOKER). Replacement level is
       measured: fringe players (under 500 minutes) produce about -3.9 points per 100 below average when
       they play competitive minutes. A season is never negative: any minutes played count as at least slightly above replacement (the team chose
@@ -336,10 +338,20 @@
       what that slot typically produces; the expected value falls with every pick, so a miss at #19
       costs far more than a miss at #55. Credit goes to the team the player debuted with
       (draft-night trades followed) and to the executive in charge on draft night. Recent classes
-      finish their four-year window with BOOKER projections, marked <i>proj</i>.</p>
+      finish their four-year window with BOOKER projections, marked <i>proj</i>; this year's rookies are <i>pending</i>
+      until their window starts.</p></details>
     <h3 class="sub-head">Draft classes</h3>
-    <div class="controls"><label>Class <select id="dr-year"></select></label></div>
-    <div class="table-scroll"><table class="grid" id="dr-class"><thead></thead><tbody></tbody></table></div>
+    <div class="controls">
+      <label>Class <select id="dr-year"></select></label>
+      <label>Team <select id="dr-team"><option value="">All teams</option></select></label>
+      <label>Round <select id="dr-round"><option value="">Both</option><option value="1">1st</option><option value="2">2nd</option></select></label>
+      <label class="grow">Search <input id="dr-q" type="search" placeholder="player, college or GM" autocomplete="off" /></label>
+    </div>
+    <div class="dr-summary" id="dr-summary"></div>
+    <div class="panel dr-chart-panel"><h3 class="panel-title">Value by pick <span class="panel-hint">each dot is a pick (click to open); the line is what that slot typically produces</span></h3>
+      <div class="chart-box" style="height:300px"><canvas id="dr-chart"></canvas></div></div>
+    <p class="result-note">Click any column header to sort.</p>
+    <div class="table-scroll"><table class="grid sortable" id="dr-class"><thead></thead><tbody></tbody></table></div>
     <h3 class="sub-head">Drafting skill</h3>
     <div class="controls">
       <label>From <select id="dr-from"></select></label>
@@ -351,7 +363,7 @@
         <button class="link-btn" data-preset="complete">Completed windows</button>
         <button class="link-btn" data-preset="all">All</button></span>
     </div>
-    <div class="table-scroll"><table class="grid" id="dr-rank"><thead></thead><tbody></tbody></table></div>
+    <div class="table-scroll"><table class="grid sortable" id="dr-rank"><thead></thead><tbody></tbody></table></div>
   </section>
 
   <!-- EXPLORE ---------------------------------------------------------- -->

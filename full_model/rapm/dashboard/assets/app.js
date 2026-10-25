@@ -409,9 +409,16 @@
     // Off + Def always equals WAA
     if (p._lnow != null) {
       p._lwaa = KPM * p._lmin * p._lnow;
+      // exact split: each half moves by the filter's own offense / defense change since the
+      // opener (L.nowO/openO, L.nowD/openD); any leftover gap to BOOKER now (rounding of the
+      // hybrid parts) is shared evenly so Off + Def still equals WAA
       const has = p.bookerOff != null && p.bookerDef != null;
-      const half = has ? (p._lnow - p.bookerOff - p.bookerDef) / 2 : p._lnow / 2;
-      const o = (has ? p.bookerOff : 0) + half, d = (has ? p.bookerDef : 0) + half;
+      const exact = L.nowO != null && L.openO != null && L.nowD != null && L.openD != null;
+      let o = has ? p.bookerOff : (exact ? L.openO : 0), d = has ? p.bookerDef : (exact ? L.openD : 0);
+      if (exact) { o += L.nowO - L.openO; d += L.nowD - L.openD; }
+      const half = (p._lnow - o - d) / 2;
+      o += half; d += half;
+      p._lsplit = exact ? "exact" : "approx";
       p._lwaaO = KPM * p._lmin * o; p._lwaaD = KPM * p._lmin * d;
     }
   });
@@ -440,10 +447,17 @@
       : `<span class="${r._ldelta >= 0 ? "pos" : "neg"}" title="how far real games have moved him from his pre-season prior">${signed(r._ldelta, 2)}</span>` },
     { key: "_lwaa", label: "WAA", cell: (r) => r._lwaa == null ? "\u2014"
       : `<span class="${r._lwaa >= 0 ? "pos" : "neg"}" title="wins above average so far: minutes played x BOOKER now (full-season projection ${r.waa != null ? signed(r.waa, 1) : "\u2014"})">${signed(r._lwaa, 2)}</span>` },
-    { key: "_lwaaO", label: "Off", cell: (r) => r._lwaaO == null ? "\u2014" : `<span class="${r._lwaaO >= 0 ? "pos" : "neg"}" title="offensive WAA so far">${signed(r._lwaaO, 2)}</span>` },
-    { key: "_lwaaD", label: "Def", cell: (r) => r._lwaaD == null ? "\u2014" : `<span class="${r._lwaaD >= 0 ? "pos" : "neg"}" title="defensive WAA so far">${signed(r._lwaaD, 2)}</span>` },
+    { key: "_lwaaO", label: "Off", cell: (r) => r._lwaaO == null ? "\u2014" : `<span class="${r._lwaaO >= 0 ? "pos" : "neg"}" title="offensive WAA so far (${r._lsplit === "exact" ? "in-season offense/defense split" : "pre-season split"})">${signed(r._lwaaO, 2)}</span>` },
+    { key: "_lwaaD", label: "Def", cell: (r) => r._lwaaD == null ? "\u2014" : `<span class="${r._lwaaD >= 0 ? "pos" : "neg"}" title="defensive WAA so far (${r._lsplit === "exact" ? "in-season offense/defense split" : "pre-season split"})">${signed(r._lwaaD, 2)}</span>` },
     LB_COLS.find((c) => c.key === "trueValue"), LB_COLS.find((c) => c.key === "marketAav2026"), LB_COLS.find((c) => c.key === "surplus"),
   ];
+  // column order: identity, then the model block (Game rtg .. Def), Real +/-, box stats, value
+  (function () {
+    const order = ["_lrank", "player", "team", "_lgr", "_lpre", "_lnow", "_ldelta", "_lwaa", "_lwaaO", "_lwaaD", "_lpm",
+                   "_lgp", "_lmpg", "_lpts", "_lxpts", "_lreb", "_last", "_ltpm", "_lfg", "trueValue", "marketAav2026", "surplus"];
+    const by = Object.fromEntries(LIVE_COLS.map((c) => [c.key, c]));
+    if (order.length === LIVE_COLS.length && order.every((k) => by[k])) LIVE_COLS.splice(0, LIVE_COLS.length, ...order.map((k) => by[k]));
+  })();
   (function () {
     D.players.filter((p) => p._lnow != null).sort((a, b) => b._lnow - a._lnow).forEach((p, i) => { p._lrank = i + 1; });
   })();
@@ -2813,8 +2827,20 @@
     if (!D.draft) { $("#view-draft .note").textContent = "Draft data not available in this build."; return; }
     if (!drInit) {
       drInit = true;
+      // picks whose four-season window hasn't started (this year's rookies) are PENDING:
+      // no value yet, so they stay out of surplus totals, steals/misses, rankings and the
+      // chart. Link them to their live rows by name (the draft feed has no id for them yet).
+      const norm = (x) => (x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]/g, "");
+      const liveByName = {}; D.players.forEach((q) => { if (q.live) liveByName[norm(q.player)] = q.pid; });
+      DR().forEach((p) => {
+        p.pending = p.seasons === 0 && p.year >= D.draft.lastObserved;
+        if (!p.pid && liveByName[norm(p.player)]) p.pid = liveByName[norm(p.player)];
+        if (p.pending) { p._value = p.value; p.value = null; p.surplus = null; }
+      });
       const years = Array.from(new Set(DR().map((p) => p.year))).sort((a, b) => b - a);
-      $("#dr-year").innerHTML = years.map((y) => `<option value="${y}">${y}</option>`).join("");
+      $("#dr-year").innerHTML = `<option value="all">All classes</option>` + years.map((y) => `<option value="${y}">${y}</option>`).join("");
+      const dteams = Array.from(new Set(DR().map((p) => p.team))).sort();
+      $("#dr-team").innerHTML = `<option value="">All teams</option>` + dteams.map((t) => `<option value="${t}">${t} \u2014 ${teamName(t)}</option>`).join("");
       $("#dr-year").value = String(years.find((y) => y <= D.draft.lastObserved - 1) || years[0]);
       const asc = years.slice().sort((a, b) => a - b);
       $("#dr-from").innerHTML = asc.map((y) => `<option value="${y}">${y}</option>`).join("");
@@ -2822,7 +2848,8 @@
       const gms = Array.from(new Set(DR().map((p) => p.gm).filter(Boolean))).sort();
       $("#dr-gm").innerHTML = `<option value="">All</option>` + gms.map((g) => `<option>${g}</option>`).join("");
       drPreset("complete");
-      ["#dr-year"].forEach((s) => $(s).addEventListener("change", drawDraftClass));
+      ["#dr-year", "#dr-team", "#dr-round"].forEach((s) => $(s).addEventListener("change", drawDraftClass));
+      $("#dr-q").addEventListener("input", drawDraftClass);
       ["#dr-from", "#dr-to", "#dr-group", "#dr-gm", "#dr-proj"].forEach((s) => $(s).addEventListener("change", drawDraftRank));
       $$("#view-draft [data-preset]").forEach((b) => b.addEventListener("click", () => { drPreset(b.dataset.preset); drawDraftRank(); }));
     }
@@ -2835,46 +2862,131 @@
     if (k === "complete") { $("#dr-from").value = lo; $("#dr-to").value = lastComplete; $("#dr-proj").checked = false; }
     if (k === "all") { $("#dr-from").value = lo; $("#dr-to").value = hi - 1; $("#dr-proj").checked = true; }
   }
+  // generic sortable table: cols = [{k, label, text?, cell(r), val?(r), title?}], st = {key, dir}
+  function drTable(sel, cols, rows, st, redraw, empty) {
+    const v = (c, r) => (c.val ? c.val(r) : r[c.k]);
+    const c0 = cols.find((c) => c.k === st.key) || cols[0];
+    const sorted = rows.slice().sort((a, b) => {
+      let A = v(c0, a), B = v(c0, b);
+      if (A == null && B == null) return 0; if (A == null) return 1; if (B == null) return -1;
+      return (typeof A === "string" ? A.localeCompare(B) : A - B) * st.dir;
+    });
+    $(sel + " thead").innerHTML = "<tr>" + cols.map((c) =>
+      `<th class="${c.text ? "col-text" : ""}" data-k="${c.k}"${c.title ? ` title="${c.title}"` : ""}>${c.label}` +
+      `${st.key === c.k ? `<span class="arrow">${st.dir < 0 ? "\u25BC" : "\u25B2"}</span>` : ""}</th>`).join("") + "</tr>";
+    $(sel + " tbody").innerHTML = sorted.map((r, i) => "<tr>" + cols.map((c) =>
+      `<td class="${c.text ? "col-text" : ""}">${c.cell(r, i)}</td>`).join("") + "</tr>").join("") ||
+      `<tr><td colspan="${cols.length}">${empty || "No rows."}</td></tr>`;
+    const th = $(sel + " thead");
+    th.onclick = (e) => {
+      const h = e.target.closest("th"); if (!h) return;
+      const k = h.dataset.k, c = cols.find((x) => x.k === k);
+      if (st.key === k) st.dir *= -1; else { st.key = k; st.dir = c && c.text ? 1 : -1; }
+      redraw();
+    };
+  }
+  const drClassSort = { key: "pick", dir: 1 }, drRankSort = { key: "sur", dir: -1 };
+  const drLive = () => {                       // pid -> live season block (rookie classes)
+    if (FM._drLive) return FM._drLive;
+    FM._drLive = {}; D.players.forEach((p) => { if (p.live) FM._drLive[p.pid] = p; });
+    return FM._drLive;
+  };
+  function drClassRows() {
+    const y = $("#dr-year").value, team = $("#dr-team").value, rd = $("#dr-round").value;
+    const q = $("#dr-q").value.trim().toLowerCase();
+    return DR().filter((p) => (y === "all" || p.year === +y) && (!team || p.team === team || p.draftedBy === team) &&
+      (!rd || (rd === "1" ? p.pick <= 30 : p.pick > 30)) &&
+      (!q || [p.player, p.college, p.gm].some((x) => (x || "").toLowerCase().includes(q))));
+  }
   function drawDraftClass() {
-    const y = +$("#dr-year").value;
-    const rows = DR().filter((p) => p.year === y).sort((a, b) => a.pick - b.pick);
-    $("#dr-class thead").innerHTML = "<tr><th>Pick</th><th>Team</th><th class=\"col-text\">Player</th><th class=\"col-text\">GM</th>" +
-      "<th>Seasons</th><th>Value</th><th>Expected</th><th>Surplus</th><th>BOOKER now</th></tr>";
-    $("#dr-class tbody").innerHTML = rows.map((p) => {
-      const proj = p.projShare > 0 ? ` <i class="muted">proj</i>` : "";
-      const via = p.draftedBy ? ` <small class="muted">(via ${p.draftedBy})</small>` : "";
-      const cls = p.surplus > 0 ? "pos" : (p.surplus < 0 ? "neg" : "");
-      const name = p.pid ? `<a href="#" data-pid="${p.pid}">${p.player}</a>` : p.player;
-      return `<tr><td>${p.pick}</td><td>${p.team}${via}</td><td class="col-text">${name}</td><td class="col-text">${p.gm || "—"}</td>` +
-        `<td>${p.seasons}</td><td>${drFmt(p.value)}${proj}</td><td>${p.expected.toFixed(1)}</td><td class="${cls}"><b>${drFmt(p.surplus)}</b></td>` +
-        `<td>${p.currentBooker == null ? "—" : signed(p.currentBooker, 1)}</td></tr>`;
-    }).join("");
+    const rows = drClassRows(), all = $("#dr-year").value === "all", L = drLive();
+    const anyLive = rows.some((p) => p.pid && L[p.pid]);
+    const cols = [
+      ...(all ? [{ k: "year", label: "Year", cell: (p) => p.year }] : []),
+      { k: "pick", label: "Pick", cell: (p) => p.pick },
+      { k: "team", label: "Team", text: true, cell: (p) => `<span class="team-tag">${p.team}</span>${p.draftedBy ? ` <small class="muted">(via ${p.draftedBy})</small>` : ""}` },
+      { k: "player", label: "Player", text: true, cell: (p) => p.pid ? `<a href="#" data-pid="${p.pid}">${p.player}</a>` : p.player },
+      { k: "college", label: "From", text: true, cell: (p) => `<small>${p.college || "\u2014"}</small>` },
+      { k: "gm", label: "GM", text: true, cell: (p) => `<small>${p.gm || "\u2014"}</small>` },
+      { k: "seasons", label: "Seasons", cell: (p) => p.seasons },
+      { k: "value", label: "Value", title: "wins above replacement over the first four seasons", cell: (p) => p.pending ? `<i class="muted">pending</i>` : `${drFmt(p.value)}${p.projShare > 0 ? ` <i class="muted">proj</i>` : ""}` },
+      { k: "expected", label: "Expected", title: "what this slot typically produces", cell: (p) => p.expected.toFixed(1) },
+      { k: "surplus", label: "Surplus", cell: (p) => p.surplus == null ? "\u2014" : `<b class="${p.surplus > 0 ? "pos" : p.surplus < 0 ? "neg" : ""}">${drFmt(p.surplus)}</b>` },
+      { k: "currentBooker", label: "BOOKER now", cell: (p) => p.currentBooker == null ? "\u2014" : signed(p.currentBooker, 1) },
+      ...(anyLive ? [
+        { k: "_lpts", label: "PTS (live)", val: (p) => (L[p.pid] || {})._lpts, cell: (p) => { const r = L[p.pid]; return r ? `${r._lpts.toFixed(1)} <small class="muted">${r._lgp} gp</small>` : "\u2014"; } },
+        { k: "_lnow", label: "BOOKER live", val: (p) => (L[p.pid] || {})._lnow, cell: (p) => { const r = L[p.pid]; return r && r._lnow != null ? `<span class="${r._lnow >= 0 ? "pos" : "neg"}">${signed(r._lnow, 1)}</span>` : "\u2014"; } },
+      ] : []),
+    ];
+    drTable("#dr-class", cols, rows, drClassSort, drawDraftClass, "No picks match.");
     $$("#dr-class a[data-pid]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openPlayer(+a.dataset.pid); }));
+    // class summary (scored picks only)
+    const sc = rows.filter((p) => !p.pending), nPend = rows.length - sc.length;
+    const sum = sc.reduce((a, p) => a + p.surplus, 0), val = sc.reduce((a, p) => a + p.value, 0);
+    const best = sc.slice().sort((a, b) => b.surplus - a.surplus)[0], worst = sc.slice().sort((a, b) => a.surplus - b.surplus)[0];
+    const top = sc.slice().sort((a, b) => b.value - a.value)[0];
+    const chip = (k, p, v) => p ? `<div class="s"><div class="k">${k}</div><div class="v">${p.pid ? `<a href="#" data-pid="${p.pid}">${p.player}</a>` : p.player}
+      <small class="muted">${all ? p.year + " " : ""}#${p.pick} ${p.team}, ${v}</small></div></div>` : "";
+    const pendNote = nPend ? `<p class="result-note">${nPend} pick${nPend > 1 ? "s" : ""} pending: the four-season window starts this season, so there is no value or surplus yet.` +
+      `${rows.some((p) => p.pending && p.pid && drLive()[p.pid]) ? " Live columns show how the rookies have started." : ""}</p>` : "";
+    $("#dr-summary").innerHTML = !sc.length ? pendNote : `<div class="ph-stat">
+      <div class="s"><div class="k">Picks</div><div class="v">${rows.length}</div></div>
+      <div class="s"><div class="k">Total value</div><div class="v">${drFmt(val)}</div></div>
+      <div class="s"><div class="k">Surplus vs slot</div><div class="v ${sum >= 0 ? "pos" : "neg"}">${drFmt(sum)}</div></div>
+      ${chip("Most value", top, drFmt(top && top.value))}${chip("Biggest steal", best, drFmt(best && best.surplus))}${chip("Biggest miss", worst, drFmt(worst && worst.surplus))}</div>` + pendNote;
+    $$("#dr-summary a[data-pid]").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); openPlayer(+a.dataset.pid); }));
+    drawDraftChart(sc);
+  }
+  function drawDraftChart(rows) {
+    destroy("draft");
+    const cv = $("#dr-chart"); if (!cv || !rows.length) return;
+    const curve = [];
+    const exp = {}; DR().forEach((p) => { exp[p.pick] = p.expected; });
+    Object.keys(exp).map(Number).sort((a, b) => a - b).forEach((k) => curve.push({ x: k, y: exp[k] }));
+    const pts = rows.map((p) => ({ x: p.pick, y: p.value, p }));
+    charts.draft = new Chart(cv, {
+      data: { datasets: [
+        { type: "scatter", label: "Pick value", data: pts, pointRadius: rows.length > 120 ? 2.5 : 4, pointHoverRadius: 6,
+          backgroundColor: pts.map((d) => d.p.surplus >= 0 ? "rgba(47,93,52,.75)" : "rgba(122,40,32,.7)") },
+        { type: "line", label: "Expected for the slot", data: curve, borderColor: COL.ink, borderWidth: 1.5, pointRadius: 0, tension: .3 },
+      ] },
+      options: { maintainAspectRatio: false, animation: false,
+        plugins: { legend: { position: "bottom", labels: { boxWidth: 10, usePointStyle: true } },
+          tooltip: { callbacks: { label: (c) => c.raw.p ? `${c.raw.p.player} (${c.raw.p.year} #${c.raw.p.pick}, ${c.raw.p.team}): value ${drFmt(c.raw.p.value)}, surplus ${drFmt(c.raw.p.surplus)}` : `expected ${c.raw.y.toFixed(1)}` } } },
+        scales: { x: { type: "linear", min: 0, max: 61, title: { display: true, text: "Pick" }, grid: { color: COL.grid } },
+                  y: { title: { display: true, text: "Value (WAR, first 4 seasons)" }, grid: { color: COL.grid } } },
+        onClick: (e, els) => { const el = els.find((x) => x.datasetIndex === 0); if (el) { const p = pts[el.index].p; if (p.pid) openPlayer(p.pid); } } },
+    });
   }
   function drawDraftRank() {
     const lo = +$("#dr-from").value, hi = +$("#dr-to").value, by = $("#dr-group").value, gm = $("#dr-gm").value;
     const useProj = $("#dr-proj").checked;
-    const pool = DR().filter((p) => p.year >= lo && p.year <= hi && (useProj || p.complete) && (!gm || p.gm === gm));
+    const pool = DR().filter((p) => !p.pending && p.year >= lo && p.year <= hi && (useProj || p.complete) && (!gm || p.gm === gm));
     const groups = {};
     pool.forEach((p) => {
       const k = by === "gm" ? (p.gm || "Unknown") : p.team;
-      const g = groups[k] || (groups[k] = { k, n: 0, sur: 0, val: 0, best: null, worst: null, teams: new Set(), gms: new Set() });
-      g.n++; g.sur += p.surplus; g.val += p.value; g.teams.add(p.team); if (p.gm) g.gms.add(p.gm);
+      const g = groups[k] || (groups[k] = { k, n: 0, sur: 0, val: 0, hits: 0, best: null, worst: null, teams: new Set(), gms: new Set() });
+      g.n++; g.sur += p.surplus; g.val += p.value; if (p.surplus > 0) g.hits++; g.teams.add(p.team); if (p.gm) g.gms.add(p.gm);
       if (!g.best || p.surplus > g.best.surplus) g.best = p;
       if (!g.worst || p.surplus < g.worst.surplus) g.worst = p;
     });
-    const rows = Object.values(groups).filter((g) => g.n >= (by === "gm" ? 4 : 1)).sort((a, b) => b.sur - a.sur);
+    const rows = Object.values(groups).filter((g) => g.n >= (by === "gm" ? 4 : 1));
+    const rank = {}; rows.slice().sort((a, b) => b.sur - a.sur).forEach((g, i) => { rank[g.k] = i + 1; });
     const pk = (p) => `${p.player} <small class="muted">${p.year} #${p.pick}, ${drFmt(p.surplus)}</small>`;
-    $("#dr-rank thead").innerHTML = `<tr><th>#</th><th class="col-text">${by === "gm" ? "GM" : "Team"}</th>` +
-      `<th class="col-text">${by === "gm" ? "Teams" : "GMs"}</th><th>Picks</th><th>Total surplus</th><th>Per pick</th>` +
-      `<th class="col-text">Best pick</th><th class="col-text">Worst pick</th></tr>`;
-    $("#dr-rank tbody").innerHTML = rows.map((g, i) => {
-      const cls = g.sur > 0 ? "pos" : "neg";
-      const other = Array.from(by === "gm" ? g.teams : g.gms).join(", ");
-      return `<tr><td>${i + 1}</td><td class="col-text"><b>${g.k}</b></td><td class="col-text"><small>${other}</small></td>` +
-        `<td>${g.n}</td><td class="${cls}"><b>${drFmt(g.sur)}</b></td><td>${drFmt(g.sur / g.n)}</td>` +
-        `<td class="col-text">${pk(g.best)}</td><td class="col-text">${pk(g.worst)}</td></tr>`;
-    }).join("") || `<tr><td colspan="8">No picks in this range.</td></tr>`;
+    const cols = [
+      { k: "rank", label: "#", val: (g) => rank[g.k], cell: (g) => rank[g.k] },
+      { k: "k", label: by === "gm" ? "GM" : "Team", text: true, cell: (g) => `<b>${g.k}</b>` },
+      { k: "other", label: by === "gm" ? "Teams" : "GMs", text: true, val: (g) => Array.from(by === "gm" ? g.teams : g.gms).join(", "),
+        cell: (g) => `<small>${Array.from(by === "gm" ? g.teams : g.gms).join(", ")}</small>` },
+      { k: "n", label: "Picks", cell: (g) => g.n },
+      { k: "val", label: "Total value", cell: (g) => drFmt(g.val) },
+      { k: "sur", label: "Total surplus", cell: (g) => `<b class="${g.sur > 0 ? "pos" : "neg"}">${drFmt(g.sur)}</b>` },
+      { k: "per", label: "Per pick", val: (g) => g.sur / g.n, cell: (g) => drFmt(g.sur / g.n) },
+      { k: "hit", label: "Hit rate", title: "share of picks that beat their slot", val: (g) => g.hits / g.n, cell: (g) => Math.round(100 * g.hits / g.n) + "%" },
+      { k: "best", label: "Best pick", text: true, val: (g) => g.best.surplus, cell: (g) => pk(g.best) },
+      { k: "worst", label: "Worst pick", text: true, val: (g) => g.worst.surplus, cell: (g) => pk(g.worst) },
+    ];
+    drTable("#dr-rank", cols, rows, drRankSort, drawDraftRank, "No picks in this range.");
   }
 
   /* ---- More ------------------------------------------------------------------ */
