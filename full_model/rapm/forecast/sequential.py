@@ -86,6 +86,17 @@ BOX_MIN_POSS = 5.0
 LEV_KAPPA = 0.0
 UNRATED_PRIOR = "repl"  # "repl" (old: repl/2 per side) | "wf" (minutes_share.unrated_default)
 AGE_CARRY_FIX = True   # age short-season fallback rows from carried_from (False = old 1-year aging)
+# ROOKIE-SPECIFIC new-player prior (2026-10-24 gate, HANDOFF 0.10). Splits the unrated players:
+# TRUE ROOKIES (no NBA minutes in any season < s) get a walk-forward rookie mean; everyone else
+# unrated (returners, low-minute vets) keeps UNRATED_PRIOR. None = off.
+#   "wf"    minutes-weighted mean ratings-row-t impact of rookies at t, pooled t < s
+#   "draft" same pool, minutes-weighted fit impact ~ a + b*log(pick) (+ undrafted level)
+# ROOKIE_SHRINK interpolates from the repl default (0) to the full rookie mean (1).
+# ROOKIE_SD = per-side prior sd for rookies (None -> NEW_SD).
+ROOKIE_PRIOR = None
+ROOKIE_SHRINK = 1.0
+ROOKIE_SD = None
+_ROOKIE_CACHE = {}
 ROT_MIN = 0.12     # actives mode: min share-when-playing (~6 min/g) to count as an active
 
 
@@ -129,6 +140,69 @@ def _proj_for(s):
         else:
             _PROJ_CACHE[s] = {}
     return _PROJ_CACHE[s]
+
+
+def _debut_season(data):
+    """{pid: first season with NBA minutes} from BookerData.PLAYERS (2015+)."""
+    first = {}
+    for ss_ in sorted(data.PLAYERS):
+        pl_ = data.PLAYERS[ss_]
+        for p_ in pl_.loc[pl_.MINUTES.fillna(0) > 0, "PLAYER_ID"].astype(int):
+            first.setdefault(p_, ss_)
+    return first
+
+
+def _draft_picks(data):
+    """{pid: overall pick} via a name join of cache/draft_history.csv on BookerData.PLAYERS
+    (same norm_name key export_dashboard_data.build_draft uses); undrafted -> absent."""
+    p = CACHE / "draft_history.csv"
+    if not p.exists():
+        return {}
+    name2pid = {}
+    for ss_ in sorted(data.PLAYERS):
+        for p_, n_ in zip(data.PLAYERS[ss_].PLAYER_ID, data.PLAYERS[ss_].NAME):
+            name2pid.setdefault(pi.norm_name(n_), int(p_))
+    out = {}
+    for r in pd.read_csv(p).itertuples():
+        q = name2pid.get(pi.norm_name(r.player))
+        if q is not None:
+            out.setdefault(q, int(r.pick))
+    return out
+
+
+def _rookie_feats(pids, picks):
+    lp = np.array([np.log(picks[p]) if p in picks else 0.0 for p in pids])
+    und = np.array([0.0 if p in picks else 1.0 for p in pids])
+    return np.column_stack([np.ones(len(pids)), lp * (1 - und), und])
+
+
+def rookie_prior(s, rat, data, repl):
+    """{pid: prior mean total} for TRUE rookies entering season s (walk-forward: fit on ratings
+    rows t < s only), or {} when ROOKIE_PRIOR is off."""
+    if not ROOKIE_PRIOR:
+        return {}
+    key = (s, ROOKIE_PRIOR)
+    if key not in _ROOKIE_CACHE:
+        debut = _debut_season(data)
+        picks = _draft_picks(data) if ROOKIE_PRIOR == "draft" else {}
+        tr = rat[(rat.season < s) & (rat.season >= 2017)]
+        tr = tr[[debut.get(int(p)) == int(t) for p, t in zip(tr.PLAYER_ID, tr.season)]]
+        tr = tr[tr.minutes > 0]
+        y, w = tr.impact_total.to_numpy(float), tr.minutes.to_numpy(float)
+        if ROOKIE_PRIOR == "draft":
+            X = _rookie_feats(tr.PLAYER_ID.astype(int).tolist(), picks)
+            beta = np.linalg.lstsq(X * np.sqrt(w)[:, None], y * np.sqrt(w), rcond=None)[0]
+            _ROOKIE_CACHE[key] = ("draft", beta, picks, debut)
+        else:
+            _ROOKIE_CACHE[key] = ("wf", float(np.sum(w * y) / np.sum(w)), None, debut)
+    kind, par, picks, debut = _ROOKIE_CACHE[key]
+
+    def mean_for(p):
+        if kind == "draft":
+            return float(_rookie_feats([p], picks)[0] @ par)
+        return par
+    return {"_fn": mean_for, "_is_rookie": lambda p: debut.get(int(p), 10 ** 6) >= s,
+            "_shrink": lambda v: repl + ROOKIE_SHRINK * (v - repl)}
 
 
 def _league(d):
@@ -191,6 +265,7 @@ def run_season(data, s, rat, proj, repl, verbose=True, avail_model=None, injury_
     m = np.zeros(D)
     v = np.zeros(D)
     pj = _proj_for(s) if PROJ_LAMBDA else {}
+    rk = rookie_prior(s, rat, data, repl)
     if pj and PROJ_MATCH_SPREAD:
         both = [p for p in pj if p in r1.index]
         if len(both) > 50:
@@ -221,6 +296,10 @@ def run_season(data, s, rat, proj, repl, verbose=True, avail_model=None, injury_
         else:
             # unrated prior: repl/2 per side (old); UNRATED_PRIOR="wf" -> the walk-forward
             # unrated default (minutes_share.unrated_default) split evenly
+            if rk and rk["_is_rookie"](p):            # true rookie (ROOKIE_PRIOR on)
+                m[i] = m[P + i] = rk["_shrink"](rk["_fn"](p)) / 2.0
+                v[i] = v[P + i] = (NEW_SD if ROOKIE_SD is None else ROOKIE_SD) ** 2
+                continue
             m[i] = m[P + i] = (ms.unrated_default(s, rat) if UNRATED_PRIOR == "wf" else repl) / 2.0
             v[i] = v[P + i] = NEW_SD ** 2
     m[2 * P], v[2 * P] = 0.0, MU_SD ** 2
