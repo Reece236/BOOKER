@@ -387,6 +387,12 @@
   // derived live fields (sortable keys). In-season BOOKER = pre-season BOOKER + the Kalman
   // filter's move since the opener (the filter runs on the model per-100 scale, so the
   // move is added to the displayed score rather than showing the raw filter state).
+  // wins per (BOOKER point x minute): recovered from the projection rows (waa = k*min*BOOKER)
+  const KPM = (() => {
+    const r = D.players.filter((p) => p.predictive && p.projMin > 500 && p.bookerScore != null && Math.abs(p.bookerScore) > 1 && p.waa != null)
+      .map((p) => p.waa / (p.projMin * p.bookerScore)).filter((v) => v > 0).sort((a, b) => a - b);
+    return r.length ? r[Math.floor(r.length / 2)] : 0.00012;
+  })();
   D.players.forEach((p) => {
     const L = p.live; if (!L) return;
     p._lgp = L.gp; p._lmin = L.min != null ? L.min : Math.round(L.gp * L.mpg);
@@ -398,6 +404,16 @@
     p._lpre = p.bookerScore != null ? p.bookerScore : L.ratingOpen;
     p._lnow = p._lpre != null ? p._lpre + (p._ldelta || 0) : null;
     p._lxpts = XPTS[p.pid] != null ? L.pts - XPTS[p.pid] : null;
+    // WAA so far = minutes played x BOOKER now; off/def keep the pre-season split, with any
+    // gap to BOOKER now (in-season move + rounding of the hybrid parts) shared evenly so
+    // Off + Def always equals WAA
+    if (p._lnow != null) {
+      p._lwaa = KPM * p._lmin * p._lnow;
+      const has = p.bookerOff != null && p.bookerDef != null;
+      const half = has ? (p._lnow - p.bookerOff - p.bookerDef) / 2 : p._lnow / 2;
+      const o = (has ? p.bookerOff : 0) + half, d = (has ? p.bookerDef : 0) + half;
+      p._lwaaO = KPM * p._lmin * o; p._lwaaD = KPM * p._lmin * d;
+    }
   });
   const sgn = (v, d) => v == null ? "\u2014" : `<span class="${v >= 0 ? "pos" : "neg"}">${signed(v, d)}</span>`;
   const n1 = (v) => v == null ? "\u2014" : (+v).toFixed(1);
@@ -422,6 +438,11 @@
       : `<span class="${r._lnow >= 0 ? "pos" : "neg"}" title="pre-season BOOKER + the in-season filter's move since opening night"><b>${signed(r._lnow, 1)}</b></span>` },
     { key: "_ldelta", label: "\u0394 vs prior", cell: (r) => r._ldelta == null ? "\u2014"
       : `<span class="${r._ldelta >= 0 ? "pos" : "neg"}" title="how far real games have moved him from his pre-season prior">${signed(r._ldelta, 2)}</span>` },
+    { key: "_lwaa", label: "WAA", cell: (r) => r._lwaa == null ? "\u2014"
+      : `<span class="${r._lwaa >= 0 ? "pos" : "neg"}" title="wins above average so far: minutes played x BOOKER now (full-season projection ${r.waa != null ? signed(r.waa, 1) : "\u2014"})">${signed(r._lwaa, 2)}</span>` },
+    { key: "_lwaaO", label: "Off", cell: (r) => r._lwaaO == null ? "\u2014" : `<span class="${r._lwaaO >= 0 ? "pos" : "neg"}" title="offensive WAA so far">${signed(r._lwaaO, 2)}</span>` },
+    { key: "_lwaaD", label: "Def", cell: (r) => r._lwaaD == null ? "\u2014" : `<span class="${r._lwaaD >= 0 ? "pos" : "neg"}" title="defensive WAA so far">${signed(r._lwaaD, 2)}</span>` },
+    LB_COLS.find((c) => c.key === "trueValue"), LB_COLS.find((c) => c.key === "marketAav2026"), LB_COLS.find((c) => c.key === "surplus"),
   ];
   (function () {
     D.players.filter((p) => p._lnow != null).sort((a, b) => b._lnow - a._lnow).forEach((p, i) => { p._lrank = i + 1; });
@@ -2259,7 +2280,7 @@
     SAC:"#5A2D81", SAS:"#8a8d8f", TOR:"#CE1141", UTA:"#002B5C", WAS:"#002B5C",
   };
   const FM = { games: D.games || [], pg: D.playerGames || {}, gameR: null,
-               date: null, mtab: "ratings", curGi: null, standMode: "proj" };
+               date: null, mtab: "ratings", curGi: null, standMode: null };
   const tmono = (ab, cls) =>
     `<span class="tm ${cls || ""}" style="background:${TEAM_COLOR[ab] || "#555"}">${ab}</span>`;
   const rbCls = (r) => r >= 9 ? "rb-blu" : r >= 8 ? "rb-brt" : r >= 7 ? "rb-grn" : r >= 6 ? "rb-org" : "rb-red";
@@ -2453,12 +2474,62 @@
 
   /* ---- Table (standings) ------------------------------------------------- */
   const CONF_E = new Set(["ATL","BOS","BRK","CHO","CHI","CLE","DET","IND","MIA","MIL","NYK","ORL","PHI","TOR","WAS"]);
+  // live season: actual record so far + projected wins now vs the preseason projection.
+  // The in-season timeline (forecast.inseason) runs on its own scale (no preseason tail
+  // shrink), so "now" = preseason projection + the timeline's move since its first
+  // snapshot -- the change is measured within one model, anchored on the preseason number.
+  function standLive() {
+    const S = lastFull + 1;
+    const tl = (D.timeline || []).filter((z) => z.season === S);
+    if (!tl.length) return null;
+    const dates = Array.from(new Set(tl.map((z) => z.date))).sort();
+    const at = (d) => Object.fromEntries(tl.filter((z) => z.date === d).map((z) => [z.team, z]));
+    const t0 = at(dates[0]), t1 = at(dates[dates.length - 1]);
+    const rec = {};
+    FM.games.forEach((g) => {
+      if (g.season !== S || g.type !== "R" || g.hPts == null) return;
+      const u = (t, won) => { const a = rec[t] = rec[t] || { w: 0, l: 0 }; a.w += won; a.l += 1 - won; };
+      u(g.home, g.hPts > g.aPts ? 1 : 0); u(g.away, g.aPts > g.hPts ? 1 : 0);
+    });
+    return (D.preseason || []).filter((p) => p.season === S).map((p) => {
+      const pre = p.projWins != null ? p.projWins : p.simMean;
+      const a = t0[p.team], b = t1[p.team];
+      const d = a && b ? b.projFinal - a.projFinal : 0;
+      const r = rec[p.team] || { w: 0, l: 0 };
+      const dn = a && b && a.predNet != null && b.predNet != null ? b.predNet - a.predNet : 0;
+      return { team: p.team, w: r.w, l: r.l, pre, now: pre + d, d, net: p.predNet + dn };
+    });
+  }
+  function renderStandingsLive() {
+    const rows = standLive();
+    const conf = (filter) => {
+      const rs = rows.filter((r) => filter(r.team)).sort((a, b) => b.now - a.now);
+      return `<div class="stand"><div class="st-head st-live"><span>#</span><span>Team</span><span>W</span><span>L</span>` +
+        `<span title="projected wins now">PROJ</span><span title="change in projected wins since the preseason projection">\u0394 PRE</span>` +
+        `<span class="netcol" title="current model net rating">NET</span></div>` +
+        rs.map((r, i) => `<div class="st-row st-live ${i < 6 ? "q-play" : i < 10 ? "q-pin" : ""}" data-t="${r.team}">
+          <span class="pos-n">${i + 1}</span>
+          <span class="tnm">${tmono(r.team)} ${teamName(r.team)}</span>
+          <span>${r.w}</span><span>${r.l}</span>
+          <span title="preseason ${r.pre.toFixed(1)}"><b>${r.now.toFixed(1)}</b></span>
+          <span class="${r.d >= 0.05 ? "pos" : r.d <= -0.05 ? "neg" : ""}">${signed(r.d, 1)}</span>
+          <span class="netcol">${signed(r.net, 1)}</span></div>`).join("") + `</div>`;
+    };
+    $("#fm-standings").innerHTML =
+      `<div class="section-rule">Western Conference</div>` + conf((t) => !CONF_E.has(t)) +
+      `<div class="section-rule">Eastern Conference</div>` + conf((t) => CONF_E.has(t)) +
+      `<p class="result-note">W-L = real record so far. PROJ = projected final wins now: the preseason projection plus how far the in-season model has moved since opening night. \u0394 PRE = that change. Sorted by projected wins; see \u201cpreseason\u201d for playoff and title odds.</p>`;
+  }
   function renderStandings() {
-    const modes = [["proj", `${seasonLabel(lastFull + 1)} projected`], ["final", `${seasonLabel(lastFull)} final`],
+    const hasLive = !!standLive();
+    if (FM.standMode == null) FM.standMode = hasLive ? "live" : "proj";
+    const modes = [...(hasLive ? [["live", `${seasonLabel(lastFull + 1)} so far`]] : []),
+                   ["proj", `${seasonLabel(lastFull + 1)} ${hasLive ? "preseason" : "projected"}`], ["final", `${seasonLabel(lastFull)} final`],
                    ["bracket", "Playoffs"]];
     $("#fm-stand-mode").innerHTML = modes.map(([k, l]) =>
       `<button data-m="${k}" class="${FM.standMode === k ? "on" : ""}">${l}</button>`).join("");
     if (FM.standMode === "bracket") { renderBracket(); return; }
+    if (FM.standMode === "live") { renderStandingsLive(); return; }
     const rows = FM.standMode === "proj" ? standProj() : standFinal();
     const conf = (name, filter) => {
       const rs = rows.filter((r) => filter(r.team));

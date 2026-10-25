@@ -613,3 +613,9 @@ tr.me td{background:rgba(31,92,67,.08)}
 /* acronym tagline next to the logo (hidden on narrow screens) */
 .ab-tag{font-size:11px;letter-spacing:.04em;color:var(--muted-2);margin-left:10px;white-space:nowrap}
 @media (max-width:760px){.ab-tag{display:none}}
+
+/* live standings (record so far + projected wins vs preseason) */
+.st-head.st-live,.st-row.st-live{grid-template-columns:26px 1fr 34px 34px 52px 56px 52px}
+@media (max-width:640px){ .st-head.st-live,.st-row.st-live{grid-template-columns:22px minmax(0,1fr) 28px 28px 44px 48px}
+  .st-head.st-live span:nth-child(6){display:block}
+  .st-head.st-live span:nth-child(7),.st-row.st-live .netcol{display:none} }
