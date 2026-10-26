@@ -1031,7 +1031,7 @@ def attach_live(players, season):
                                            reb=("reb", "sum"), ast=("ast", "sum"), stl=("stl", "sum"), blk=("blk", "sum"),
                                            tpm=("tpm", "sum"), fgm=("fgm", "sum"), fga=("fga", "sum"),
                                            ftm=("ftm", "sum"), fta=("fta", "sum"))
-    now, opening, now_od, open_od = {}, {}, {}, {}
+    now, opening, now_od, open_od, traj, sd0 = {}, {}, {}, {}, {}, {}
     sp = CACHE / f"seq_players_{season}.parquet"
     if sp.exists():
         S = pd.read_parquet(sp).sort_values("date")
@@ -1044,6 +1044,18 @@ def attach_live(players, season):
         # offense / defense halves of the filter state (exact in-season off/def split)
         now_od = nxt.groupby("PLAYER_ID")[["o", "d"]].first().to_dict("index")
         open_od = S.groupby("PLAYER_ID")[["o", "d"]].first().to_dict("index")
+        # game-by-game path: after each game he played, the filter state entering his team's
+        # next game = his rating updated with that game. [GAME_ID, o, d, sd]
+        S["sd"] = np.hypot(S.sd_o, S.sd_d)
+        for q, g_ in S.groupby("PLAYER_ID", sort=False):
+            g_ = g_.sort_values(["date", "GAME_ID"])
+            post = g_[["o", "d", "sd"]].shift(-1)
+            pl = g_.played.values.astype(bool) & post.o.notna().values
+            if pl.any():
+                traj[int(q)] = [[int(gid), round(float(o_), 2), round(float(d_), 2), round(float(sd_), 2)]
+                                for gid, o_, d_, sd_ in zip(g_.GAME_ID.values[pl], post.o.values[pl],
+                                                           post.d.values[pl], post.sd.values[pl])]
+            sd0[int(q)] = round(float(g_.sd.iloc[0]), 2)
     # real +/- so far: on-court point margin (total) and net per 100 possessions, from the
     # season's stints (PLUS_MINUS is the home margin over the stint)
     pm_tot, pm_poss = {}, {}
@@ -1094,6 +1106,8 @@ def attach_live(players, season):
                                if pm_poss.get(p["pid"], 0) > 0 else None),
                      "min": int(a.mins)}
         q = p["pid"]
+        if q in traj:
+            p["live"]["traj"] = traj[q]; p["live"]["sdOpen"] = sd0.get(q)
         if q in now_od and q in open_od:
             p["live"].update({"nowO": round(float(now_od[q]["o"]), 2), "nowD": round(float(now_od[q]["d"]), 2),
                               "openO": round(float(open_od[q]["o"]), 2), "openD": round(float(open_od[q]["d"]), 2)})

@@ -763,11 +763,56 @@
     $("#player-xva tbody").innerHTML = rows.map((r) => `<tr><td class="col-text">${seasonLabel(r[C.season])}${r[C.season] === 2027 ? " <small class=\"muted\">so far</small>" : ""}</td>` +
       pair(r, "min", 0) + pair(r, "pts", 1) + pair(r, "reb", 1) + pair(r, "ast", 1) + pair(r, "waa", 1) + "</tr>").join("");
   }
+  // live season: BOOKER after every game (Kalman filter path) + each game's rating
+  function renderPlayerLive(seasons) {
+    const panel = $("#player-live-panel");
+    const r = seasons.find((s) => s.live && s.live.traj && s.live.traj.length);
+    destroy("playerLive");
+    if (!r) { panel.hidden = true; return; }
+    panel.hidden = false;
+    const L = r.live, shift = (r._lpre != null && L.ratingOpen != null) ? r._lpre - L.ratingOpen : 0;
+    const byId = {}; FM.games.forEach((g, gi) => { byId[g.id] = gi; });
+    const pg = {}; (FM.pg[r.pid] || []).forEach((e) => { pg[e[0]] = e[1]; });
+    const lab = ["Pre"], line = [r._lpre != null ? r._lpre : (L.ratingOpen || 0)], sds = [L.sdOpen || null], dots = [null];
+    L.traj.forEach(([gid, o, d, sd]) => {
+      const gi = byId[gid], g = FM.games[gi];
+      const opp = g ? (g.home === r.team ? "v " + g.away : "@ " + g.home) : "";
+      lab.push(g ? `${g.date.slice(5).replace("-", "/")} ${opp}` : String(gid));
+      line.push(o + d + shift); sds.push(sd); dots.push(gi != null && pg[gi] != null ? pg[gi] : null);
+    });
+    const up = line.map((v, i) => sds[i] != null ? v + sds[i] : null), lo = line.map((v, i) => sds[i] != null ? v - sds[i] : null);
+    const prior = line.map(() => line[0]);
+    $("#player-live-title").textContent = `${seasonLabel(r.season)} BOOKER, game by game`;
+    charts.playerLive = new Chart($("#player-live-chart"), {
+      data: { labels: lab, datasets: [
+        { type: "line", label: "+1 sd", data: up, borderWidth: 0, pointRadius: 0, fill: false, yAxisID: "y" },
+        { type: "line", label: "\u00b11 sd", data: lo, borderWidth: 0, pointRadius: 0, fill: "-1", backgroundColor: "rgba(36,28,18,.08)", yAxisID: "y" },
+        { type: "line", label: "BOOKER", data: line, borderColor: COL.ink, backgroundColor: COL.ink, borderWidth: 2, pointRadius: 3, tension: .2, yAxisID: "y" },
+        { type: "line", label: "Pre-season prior", data: prior, borderColor: "rgba(36,28,18,.45)", borderDash: [5, 4], borderWidth: 1, pointRadius: 0, yAxisID: "y" },
+        { type: "line", label: "Game rating", data: dots, yAxisID: "y2", showLine: false, spanGaps: false,
+          pointRadius: 6, pointHoverRadius: 7, pointStyle: "rectRounded",
+          pointBackgroundColor: dots.map((v) => v == null ? "transparent" : v >= 7 ? "rgba(47,93,52,.85)" : v >= 6 ? "rgba(180,130,40,.85)" : "rgba(122,40,32,.85)"),
+          pointBorderColor: "transparent", backgroundColor: "rgba(180,130,40,.85)" },
+      ] },
+      options: { maintainAspectRatio: false, animation: false, interaction: { mode: "index", intersect: false },
+        plugins: { legend: { position: "bottom", labels: { boxWidth: 10, usePointStyle: true, filter: (it) => it.text !== "+1 sd" } },
+          tooltip: { callbacks: { label: (c) => c.dataset.label === "+1 sd" ? null
+            : c.dataset.label === "Game rating" ? (c.raw == null ? null : `game rating ${(+c.raw).toFixed(1)}`)
+            : `${c.dataset.label}: ${signed(c.parsed.y, 2)}` } } },
+        scales: { y: { title: { display: true, text: "BOOKER" }, grid: { color: COL.grid } },
+                  y2: { position: "right", min: 2, max: 10, title: { display: true, text: "game rating" }, grid: { drawOnChartArea: false } },
+                  x: { type: "category", grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } } } },
+    });
+    const last = line[line.length - 1], mv = last - line[0];
+    $("#player-live-note").textContent = `${L.traj.length} game${L.traj.length > 1 ? "s" : ""} played: ${signed(line[0], 1)} pre-season \u2192 ${signed(last, 1)} now ` +
+      `(${signed(mv, 2)}). Each game moves him in proportion to how surprising it was and how uncertain his rating still is, so early games move him most.`;
+  }
   window.openPlayer = (pid) => openPlayer(pid);      // used by explore.js / fantasy.js
   function openPlayer(pid) {
     const seasons = D.players.filter((p) => p.pid === pid).sort((a, b) => a.season - b.season);
     if (!seasons.length) return;
     fmPlayerMatches(pid);              // FotMob per-game rating strip
+    renderPlayerLive(seasons);         // live season BOOKER path
     fmPlayoffSplit(pid);               // playoff vs regular career split
     const name = seasons[seasons.length - 1].player;
     const teams = Array.from(new Set(seasons.map((s) => s.team)));

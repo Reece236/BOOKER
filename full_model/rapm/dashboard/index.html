@@ -104,6 +104,11 @@
   <section id="view-player" class="view" hidden>
     <button class="back" id="player-back">&larr; Back</button>
     <div class="player-head" id="player-head"></div>
+    <div class="panel" id="player-live-panel" hidden>
+      <h3 class="panel-title"><span id="player-live-title">BOOKER this season, game by game</span> <span class="panel-hint">line = his BOOKER after each game (band = ±1 sd), dots = that game's rating (0–10, right axis), dashed = pre-season prior</span></h3>
+      <div class="chart-box" style="height:280px"><canvas id="player-live-chart"></canvas></div>
+      <p class="result-note" id="player-live-note"></p>
+    </div>
     <div class="panel" id="player-matches-panel" hidden>
       <h3 class="panel-title">Match ratings <span class="panel-hint">per-game impact on the FotMob 0–10 scale — what his lineups did beyond what the other nine predict</span></h3>
       <div class="pm-strip" id="player-matches"></div>
