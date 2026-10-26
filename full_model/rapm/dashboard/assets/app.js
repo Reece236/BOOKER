@@ -513,9 +513,9 @@
     const team = $("#f-team").value;
     const q = $("#f-search").value.trim().toLowerCase();
     const mn = +$("#f-minutes").value;
-    const live = isLiveView();
+    const live = isLiveView() && liveMode !== "pre";
     let rows = live ? D.players.filter((p) => p.live && p._lmin >= mn)   // real minutes so far
-                    : D.players.filter((p) => p.min >= mn);
+                    : D.players.filter((p) => p.min >= mn && (!isLiveView() || p.modelType !== "live"));
     // season filter always applies (search is scoped to the selected season; pick
     // "All seasons" to search across every year). Team is optional, so search still
     // works with no team selected.
@@ -537,18 +537,18 @@
     const rows = lbFilter();
     // forward-facing header: make it explicit when the board is a projection
     const sv = +$("#f-season").value;
-    const live = isLiveView();
+    const live = isLiveView() && liveMode !== "pre";
     const COLS = live ? (liveMode === "pace" ? PACE_COLS : LIVE_COLS) : LB_COLS;
     const tg = $("#lb-live-toggle");
     if (tg) {
-      tg.hidden = !live;
+      tg.hidden = !isLiveView();
       tg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.m === liveMode));
     }
     const head = $("#view-leaderboard .page-head");
     if (head) {
       head.textContent = live ? (liveMode === "pace" ? `${seasonLabel(sv)} \u00b7 82-game projection` : `${seasonLabel(sv)} so far \u00b7 real games`)
         : (!isNaN(sv) && sv > lastFull)
-        ? `Projected Player Value · ${seasonLabel(sv)} (BOOKER-PROJ)`
+        ? (isLiveView() ? `${seasonLabel(sv)} \u00b7 preseason projection (BOOKER-PROJ)` : `Projected Player Value · ${seasonLabel(sv)} (BOOKER-PROJ)`)
         : "Player Wins Above Average";
     }
     const thead = $("#lb-table thead");
@@ -590,6 +590,12 @@
   $("#lb-live-toggle").addEventListener("click", (e) => {
     const b = e.target.closest("button"); if (!b) return;
     liveMode = b.dataset.m;
+    if (liveMode === "pre") {                            // the projection board: its own rank + minutes
+      if (!LB_COLS.some((c) => c.key === lbSort.key)) { lbSort.key = "_waaRank"; lbSort.dir = 1; }
+      if (+$("#f-minutes").value < 250) { $("#f-minutes").value = 250; $("#f-minutes-val").textContent = "250"; }
+      renderLB(); return;
+    }
+    if (+$("#f-minutes").value > 100) { $("#f-minutes").value = 0; $("#f-minutes-val").textContent = "0"; }
     const keys = (liveMode === "pace" ? PACE_COLS : LIVE_COLS).map((c) => c.key);
     if (!keys.includes(lbSort.key)) {                    // carry the sort across (pts <-> projected pts)
       const pair = Object.entries(PACE_SWAP).find(([l, [pk]]) => l === lbSort.key || pk === lbSort.key);
@@ -602,7 +608,7 @@
   // the live board and the model boards use different columns: keep the sort key valid
   // and drop the minutes floor to the live default when entering the live season
   $("#f-season").addEventListener("input", () => {
-    const live = isLiveView(), keys = (live ? (liveMode === "pace" ? PACE_COLS : LIVE_COLS) : LB_COLS).map((c) => c.key);
+    const live = isLiveView() && liveMode !== "pre", keys = (live ? (liveMode === "pace" ? PACE_COLS : LIVE_COLS) : LB_COLS).map((c) => c.key);
     if (!keys.includes(lbSort.key)) { lbSort.key = live ? "_lrank" : "_waaRank"; lbSort.dir = 1; }
     if (live && +$("#f-minutes").value > 100) { $("#f-minutes").value = 0; $("#f-minutes-val").textContent = "0"; }
     renderLB();
