@@ -379,11 +379,27 @@
   }
   // ---- live season board: the in-progress season shows real games, not the projection ----
   const LIVE_SEASON = (() => { const r = D.players.find((p) => p.live); return r ? r.season : null; })();
-  const XPTS = {};                       // pid -> pre-season expected points/game (D.xva)
+  const XPTS = {}, XEXP = {};            // pid -> pre-season expected points/game; full expected line (D.xva)
   if (D.xva && LIVE_SEASON) {
     const C = Object.fromEntries(D.xva.cols.map((c, i) => [c, i]));
-    D.xva.rows.forEach((r) => { if (r[C.season] === LIVE_SEASON && r[C.e_pts] != null) XPTS[r[C.pid]] = r[C.e_pts]; });
+    D.xva.rows.forEach((r) => {
+      if (r[C.season] !== LIVE_SEASON) return;
+      if (r[C.e_pts] != null) XPTS[r[C.pid]] = r[C.e_pts];
+      XEXP[r[C.pid]] = { g: r[C.e_g], mpg: r[C.e_mpg], pts: r[C.e_pts], reb: r[C.e_reb], ast: r[C.e_ast], tpm: r[C.e_tpm] };
+    });
   }
+  // team games played so far (live season) -> share of the 82 still to play
+  const TEAM_GP = {};
+  (D.games || []).forEach((g) => {
+    if (g.season !== LIVE_SEASON || g.type !== "R" || g.hPts == null) return;
+    TEAM_GP[g.home] = (TEAM_GP[g.home] || 0) + 1; TEAM_GP[g.away] = (TEAM_GP[g.away] || 0) + 1;
+  });
+  // 82-GAME PROJECTION: real totals so far + the likely rest of the season. Rest-of-season
+  // per-game rates blend what he has done with the pre-season expectation, weighted by games
+  // (PACE_K pseudo-games of expectation: early on the expectation dominates, by mid-season
+  // his own numbers do). Remaining games = his expected availability x the team's games left.
+  // WAA adds BOOKER now x the minutes still to come.
+  const PACE_K = 10;
   // derived live fields (sortable keys). In-season BOOKER = pre-season BOOKER + the Kalman
   // filter's move since the opener (the filter runs on the model per-100 scale, so the
   // move is added to the displayed score rather than showing the raw filter state).
@@ -407,6 +423,18 @@
     // WAA so far = minutes played x BOOKER now; off/def keep the pre-season split, with any
     // gap to BOOKER now (in-season move + rounding of the hybrid parts) shared evenly so
     // Off + Def always equals WAA
+    // 82-game projection (see PACE_K)
+    {
+      const X = XEXP[p.pid] || {}, tgp = Math.max(TEAM_GP[p.team] || 0, L.gp), left = Math.max(0, 82 - tgp) / 82;
+      const avail = X.g != null ? X.g / 82 : (tgp ? L.gp / tgp : 1);
+      const rg = 82 * left * Math.min(1, avail);
+      const bl = (act, ex) => ex == null ? act : (L.gp * act + PACE_K * ex) / (L.gp + PACE_K);
+      const fin = (act, ex) => (L.gp * act + rg * bl(act, ex)) / Math.max(1e-9, L.gp + rg);
+      p._pgp = L.gp + rg; p._pmpg = fin(L.mpg, X.mpg); p._ppts = fin(L.pts, X.pts); p._preb = fin(L.reb, X.reb);
+      p._past = fin(L.ast, X.ast); p._ptpm = fin(L.tpm, X.tpm);
+      p._prem = rg * bl(L.mpg, X.mpg);                  // minutes still to come
+      p._pxpts = XPTS[p.pid] != null ? p._ppts - XPTS[p.pid] : null;
+    }
     if (p._lnow != null) {
       p._lwaa = KPM * p._lmin * p._lnow;
       // exact split: each half moves by the filter's own offense / defense change since the
@@ -420,6 +448,8 @@
       o += half; d += half;
       p._lsplit = exact ? "exact" : "approx";
       p._lwaaO = KPM * p._lmin * o; p._lwaaD = KPM * p._lmin * d;
+      p._pwaa = p._lwaa + KPM * p._prem * p._lnow;
+      p._pwaaO = p._lwaaO + KPM * p._prem * o; p._pwaaD = p._lwaaD + KPM * p._prem * d;
     }
   });
   const sgn = (v, d) => v == null ? "\u2014" : `<span class="${v >= 0 ? "pos" : "neg"}">${signed(v, d)}</span>`;
@@ -461,6 +491,20 @@
   (function () {
     D.players.filter((p) => p._lnow != null).sort((a, b) => b._lnow - a._lnow).forEach((p, i) => { p._lrank = i + 1; });
   })();
+  const PACE_SWAP = { _lgp: ["_pgp", "GP", 0], _lmpg: ["_pmpg", "MPG", 1], _lpts: ["_ppts", "PTS", 1], _lreb: ["_preb", "REB", 1],
+    _last: ["_past", "AST", 1], _ltpm: ["_ptpm", "3PM", 1] };
+  const PACE_COLS = LIVE_COLS.map((c) => {
+    const sw = PACE_SWAP[c.key];
+    if (sw) return { key: sw[0], label: sw[1], cell: (r) => r[sw[0]] == null ? "\u2014" : (+r[sw[0]]).toFixed(sw[2]) };
+    if (c.key === "_lxpts") return { key: "_pxpts", label: "vs xPTS", cell: (r) => r._pxpts == null ? "\u2014"
+      : `<span class="${r._pxpts >= 0 ? "pos" : "neg"}" title="projected season points/game minus the pre-season expectation">${signed(r._pxpts, 1)}</span>` };
+    if (c.key === "_lwaa" || c.key === "_lwaaO" || c.key === "_lwaaD") {
+      const k = c.key.replace("_l", "_p"), lab = c.label;
+      return { key: k, label: lab, cell: (r) => r[k] == null ? "\u2014" : `<span class="${r[k] >= 0 ? "pos" : "neg"}" title="projected 82-game total: so far + BOOKER now x minutes still to come">${signed(r[k], 1)}</span>` };
+    }
+    return c;
+  });
+  let liveMode = "sofar";                  // "sofar" | "pace"
   const isLiveView = () => LIVE_SEASON != null && +$("#f-season").value === LIVE_SEASON;
   const lbSort = { key: "_waaRank", dir: 1 };   // default: blended value+rate rank (see #)
 
@@ -494,10 +538,15 @@
     // forward-facing header: make it explicit when the board is a projection
     const sv = +$("#f-season").value;
     const live = isLiveView();
-    const COLS = live ? LIVE_COLS : LB_COLS;
+    const COLS = live ? (liveMode === "pace" ? PACE_COLS : LIVE_COLS) : LB_COLS;
+    const tg = $("#lb-live-toggle");
+    if (tg) {
+      tg.hidden = !live;
+      tg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.m === liveMode));
+    }
     const head = $("#view-leaderboard .page-head");
     if (head) {
-      head.textContent = live ? `${seasonLabel(sv)} so far \u00b7 real games`
+      head.textContent = live ? (liveMode === "pace" ? `${seasonLabel(sv)} \u00b7 82-game projection` : `${seasonLabel(sv)} so far \u00b7 real games`)
         : (!isNaN(sv) && sv > lastFull)
         ? `Projected Player Value · ${seasonLabel(sv)} (BOOKER-PROJ)`
         : "Player Wins Above Average";
@@ -513,8 +562,12 @@
       COLS.map((c) => `<td class="${c.text ? "col-text" : ""}">${c.cell(r)}</td>`).join("") +
       "</tr>").join("");
     $("#lb-note").textContent = live
-      ? `${rows.length.toLocaleString()} players with real minutes (min. filter uses minutes played so far). ` +
-        "BOOKER now = pre-season prior + what the in-season filter has learned from real games; \u0394 vs prior is that move. Pick a later season for projections."
+      ? (liveMode === "pace"
+        ? `${rows.length.toLocaleString()} players. Likely full 82-game season: real totals so far plus the rest of the season, where per-game rates blend his ` +
+          `numbers with the pre-season expectation (weighted by games played, ${PACE_K} games of expectation), games left follow his expected availability, ` +
+          "and WAA adds BOOKER now \u00d7 the minutes still to come. Real +/- and FG% stay season-to-date."
+        : `${rows.length.toLocaleString()} players with real minutes (min. filter uses minutes played so far). ` +
+          "BOOKER now = pre-season prior + what the in-season filter has learned from real games; \u0394 vs prior is that move. Pick a later season for projections.")
       : `${rows.length.toLocaleString()} player-seasons` +
         (rows.length > 400 ? " \u00b7 top 400" : "");
   }
@@ -534,10 +587,22 @@
   });
   ["#f-team", "#f-search"].forEach((s) =>
     $(s).addEventListener("input", renderLB));
+  $("#lb-live-toggle").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    liveMode = b.dataset.m;
+    const keys = (liveMode === "pace" ? PACE_COLS : LIVE_COLS).map((c) => c.key);
+    if (!keys.includes(lbSort.key)) {                    // carry the sort across (pts <-> projected pts)
+      const pair = Object.entries(PACE_SWAP).find(([l, [pk]]) => l === lbSort.key || pk === lbSort.key);
+      const ww = { _lwaa: "_pwaa", _lwaaO: "_pwaaO", _lwaaD: "_pwaaD", _lxpts: "_pxpts" };
+      const inv = Object.fromEntries(Object.entries(ww).map(([a, b]) => [b, a]));
+      lbSort.key = pair ? (liveMode === "pace" ? pair[1][0] : pair[0]) : (liveMode === "pace" ? ww[lbSort.key] : inv[lbSort.key]) || "_lrank";
+    }
+    renderLB();
+  });
   // the live board and the model boards use different columns: keep the sort key valid
   // and drop the minutes floor to the live default when entering the live season
   $("#f-season").addEventListener("input", () => {
-    const live = isLiveView(), keys = (live ? LIVE_COLS : LB_COLS).map((c) => c.key);
+    const live = isLiveView(), keys = (live ? (liveMode === "pace" ? PACE_COLS : LIVE_COLS) : LB_COLS).map((c) => c.key);
     if (!keys.includes(lbSort.key)) { lbSort.key = live ? "_lrank" : "_waaRank"; lbSort.dir = 1; }
     if (live && +$("#f-minutes").value > 100) { $("#f-minutes").value = 0; $("#f-minutes-val").textContent = "0"; }
     renderLB();
