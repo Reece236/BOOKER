@@ -124,6 +124,9 @@ jobs:
         run: |
           set -euo pipefail
           python data_ingest/fetch_espn_season.py 2027
+          # fantasy inputs: injury return dates (CBS) + position eligibility (ESPN fantasy); non-fatal
+          python data_ingest/fetch_cbs_injuries.py 2027 || echo "::warning::CBS injuries fetch failed; keeping the cached file"
+          python data_ingest/fetch_espn_positions.py 2027 || echo "::warning::ESPN positions fetch failed; keeping the cached file"
           python -m forecast.sequential 2027
           python -m forecast.game_odds --live 2027
           python -m forecast.game_ratings

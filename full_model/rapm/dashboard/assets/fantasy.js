@@ -151,15 +151,21 @@
     },
     /* lineup slots; eligibility from the single listed position (flex adds wing SG/SF and big PF/C) */
     SLOTS: ["PG", "SG", "SF", "PF", "C", "G", "F", "UTIL", "UTIL", "UTIL"],
-    elig(pos, flex) {
-      const s = new Set(["UTIL"]);
-      ({ PG: ["PG"], SG: ["SG"], SF: ["SF"], PF: ["PF"], C: ["C"] }[pos] || []).forEach((x) => s.add(x));
-      if (flex) ({ SG: ["SF"], SF: ["SG"], PF: ["C"], C: ["PF"] }[pos] || []).forEach((x) => s.add(x));
+    /* eligibility: ESPN list (e.g. "PG,SG") when present; otherwise the listed position, plus wing
+       SG/SF and big PF/C adjacency when flex is on (adjacency never applies to ESPN-listed players) */
+    elig(pos, flex, list) {
+      const s = new Set(["UTIL"]), B = ["PG", "SG", "SF", "PF", "C"];
+      const L = list ? String(list).split(",").map((x) => x.trim().toUpperCase()).filter((x) => B.includes(x)) : [];
+      if (L.length) L.forEach((x) => s.add(x));
+      else {
+        ({ PG: ["PG"], SG: ["SG"], SF: ["SF"], PF: ["PF"], C: ["C"] }[pos] || []).forEach((x) => s.add(x));
+        if (flex) ({ SG: ["SF"], SF: ["SG"], PF: ["C"], C: ["PF"] }[pos] || []).forEach((x) => s.add(x));
+      }
       if (s.has("PG") || s.has("SG")) s.add("G");
       if (s.has("SF") || s.has("PF")) s.add("F");
       return s;
     },
-    slotIdx(pos, flex) { const e = FX.elig(pos, flex); return FX.SLOTS.map((s, j) => (e.has(s) ? j : -1)).filter((j) => j >= 0); },
+    slotIdx(pos, flex, list) { const e = FX.elig(pos, flex, list); return FX.SLOTS.map((s, j) => (e.has(s) ? j : -1)).filter((j) => j >= 0); },
     /* best legal lineup: cands [{pid, pos, v, e?}] -> array over SLOTS of pid|null. Sets of players that
        can fill distinct slots form a transversal matroid, so greedy by value with an augmenting-path
        check (Kuhn) is exactly optimal. */
@@ -219,7 +225,7 @@
   const KEY = "booker_fantasy_v1";
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  let S = null, P = [], Z = [], ZG = [], byPid = {}, WEEKS = [], ACT = {}, LAST = null, INJ = {};
+  let S = null, P = [], Z = [], ZG = [], byPid = {}, WEEKS = [], ACT = {}, LAST = null, INJ = {}, CBS = {}, GLEFT = {};
   let PLAYS = {}, OPP = {}, DATES = [], ACTD = {}, TODAY = null, OUTH = null, EL = [];
   let M = {};                                   // per-render memo (lineups, lines, weights)
   const fresh = () => (M = {});
@@ -251,6 +257,7 @@
     P.forEach((p, i) => (byPid[p.pid] = i));
     WEEKS = FX.weeks(D.games || [], D.fantasy.season);
     ACT = D.fantasy.actual || {}; LAST = D.fantasy.lastActual || null; INJ = D.fantasy.injuries || {};
+    CBS = D.fantasy.injCbs || {};          // {pid: [status, injury, returnDate|null, outSeason 0/1, updated]}
     Object.entries(ACT).forEach(([pid, rows]) => (ACTD[pid] = new Set(rows.map((r) => r[0]))));
     // schedule by day: who plays, opponent, and "today" = first date with an unplayed game
     const G = (D.games || []).filter((x) => x.season === D.fantasy.season && x.type !== "P");
@@ -259,6 +266,7 @@
       OPP[x.date] = OPP[x.date] || {}; OPP[x.date][x.home] = "vs " + x.away; OPP[x.date][x.away] = "@" + x.home;
     });
     DATES = Object.keys(PLAYS).sort();
+    DATES.forEach((d) => PLAYS[d].forEach((t) => (GLEFT[t] = GLEFT[t] || []).push(d)));    // team game dates
     const un = G.filter((x) => x.hPts == null && (!LAST || x.date > LAST)).map((x) => x.date).sort();
     TODAY = un[0] || DATES[DATES.length - 1] || new Date().toISOString().slice(0, 10);
     // an OUT listing holds through the end of the week after the last box score (matches outMap)
@@ -275,7 +283,7 @@
   function recomputeZ() {
     Z = FX.zscores(P, S.teams * S.roster);
     ZG = FX.zscores(P.map((p) => ({ ...p, g: 1 })), S.teams * S.roster);      // per-game z, for start/sit
-    EL = P.map((p) => FX.slotIdx(p.pos, S.posFlex !== false));
+    EL = P.map((p) => FX.slotIdx(p.pos, S.posFlex !== false, p.elig));
     fresh();
   }
 
@@ -327,8 +335,29 @@
   const irList = (t) => (S.irl && S.irl[t]) || [];
   const active = (t) => { const ir = irList(t); return S.rosters[t].filter((pid) => !ir.includes(pid)); };
   const injStatus = (pid) => (INJ[pid] ? String(INJ[pid][0]).toLowerCase() : "");
-  const irEligible = (pid) => injStatus(pid).startsWith("out");
-  const isOut = (pid, d) => irEligible(pid) && !!OUTH && d <= OUTH;
+  const espnOut = (pid) => injStatus(pid).startsWith("out");
+  const cbs = (pid) => CBS[pid] || null;
+  const cbsOutOn = (pid, d) => { const v = CBS[pid]; return !!v && (+v[3] === 1 || (!!v[2] && v[2] > d)); };   // CBS: out before return date / for season
+  const isGTD = (pid) => { const v = CBS[pid]; return !!v && /game.?time/i.test(v[0]); };
+  const irEligible = (pid) => espnOut(pid) || cbsOutOn(pid, TODAY);
+  // unavailable on d: ESPN OUT (near term, through OUTH) or CBS return date still ahead / out for season
+  const isOut = (pid, d) => (espnOut(pid) && !!OUTH && d <= OUTH) || cbsOutOn(pid, d);
+  function availShare(i) {                 // share of the team's remaining games he's expected to be back for
+    const pid = P[i].pid, v = CBS[pid]; if (!v) return 1;
+    if (+v[3] === 1) return 0;
+    if (!v[2]) return 1;
+    const G = (GLEFT[P[i].t] || []).filter((d) => d >= TODAY);
+    return G.length ? G.filter((d) => d >= v[2]).length / G.length : 1;
+  }
+  const D_CBS_ASOF = () => (window.BOOKER && window.BOOKER.fantasy.injCbsAsOf ? ` as of ${window.BOOKER.fantasy.injCbsAsOf}` : "");
+  const posLabel = (p) => (p.elig ? String(p.elig).replace(/,/g, "/") : p.pos);
+  const mdy = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  function injText(pid) {                  // "out until ~Nov 20 (Foot)", "out for season (Knee)", ...
+    const v = CBS[pid];
+    if (v && +v[3] === 1) return `out for season${v[1] ? ` (${v[1]})` : ""}`;
+    if (v && v[2] && v[2] > TODAY) return `out until ~${mdy(v[2])}${v[1] ? ` (${v[1]})` : ""}`;
+    return "";
+  }
   const pname = (pid) => (byPid[pid] != null ? P[byPid[pid]].n : String(pid));
   function dayValue(i, w) { return Math.max(0.1, 10 + FX.zsum(ZG[i], w)); }   // per-game weighted z, shifted positive
   /* who can start for team t on date d, with a reason for anyone who can't */
@@ -340,8 +369,9 @@
         const p = P[i]; let v = dayValue(i, w), why = "", tag = "";
         if (!PLAYS[d] || !PLAYS[d].has(p.t)) why = "no game";
         else if (past) { if (!ACTD[pid] || !ACTD[pid].has(d)) why = "did not play"; }
-        else if (isOut(pid, d)) why = "injured (OUT)";
-        else if (d <= (OUTH || "")) {
+        else if (isOut(pid, d)) why = cbsOutOn(pid, d) ? `injured: ${injText(pid) || "out"}` : "injured (OUT)";
+        else if (isGTD(pid) && d <= (OUTH || TODAY)) tag = "GTD";
+        if (!why && !tag && d <= (OUTH || "")) {
           const st = injStatus(pid);
           if (st === "doubtful") { v *= 0.5; tag = "doubtful"; }
           else if (st === "questionable" || st === "dtd" || st.startsWith("day")) { v *= 0.85; tag = st === "questionable" ? "questionable" : "day-to-day"; }
@@ -414,7 +444,7 @@
         <label>Roster size <input id="fx-roster" type="number" min="8" max="18" value="${S.roster}" ${locked ? "disabled" : ""} style="width:60px"></label>
         <label>Draft <select id="fx-mode" ${locked ? "disabled" : ""}><option value="auction" ${S.mode === "auction" ? "selected" : ""}>Auction</option><option value="snake" ${S.mode === "snake" ? "selected" : ""}>Snake</option></select></label>
         <label>IR slots <select id="fx-ir">${[0, 1, 2, 3].map((n) => `<option ${n === (S.ir ?? 1) ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-        <label><input type="checkbox" id="fx-flex" ${S.posFlex !== false ? "checked" : ""}> adjacent positions (SG/SF, PF/C)</label>
+        <label><input type="checkbox" id="fx-flex" ${S.posFlex !== false ? "checked" : ""}> adjacent positions for players without ESPN eligibility (SG/SF, PF/C)</label>
         <label>Playoff teams <select id="fx-po">${[2, 4, 6, 8].filter((n) => n <= S.teams).map((n) => `<option ${n === S.playoffTeams ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       </div>
       <h3 class="sub-head">Teams</h3>
@@ -450,7 +480,7 @@
   function playerRow(i, V, own, extra) {
     const p = P[i], z = Z[i], t = own[p.pid];
     return `<tr class="${t != null ? "muted" : ""}" data-i="${i}">
-      <td class="col-text"><b>${esc(p.n)}</b>${p.rk ? ' <span class="muted">R</span>' : ""}${injTag(p.pid)}<br><small class="muted">${p.t} ${esc(p.pos)} ${p.age || ""}${soFar(p.pid)}</small></td>
+      <td class="col-text"><b>${esc(p.n)}</b>${p.rk ? ' <span class="muted">R</span>' : ""}${injTag(p.pid)}<br><small class="muted">${p.t} ${esc(posLabel(p))} ${p.age || ""}${soFar(p.pid)}</small></td>
       <td>${fmt(p.g, 0)}</td><td>${fmt(p.mpg, 1)}</td>
       <td>${fmt(100 * p.fgm / Math.max(p.fga, 1e-6), 1)}</td><td>${fmt(100 * p.ftm / Math.max(p.fta, 1e-6), 1)}</td>
       <td>${fmt(p.tpm)}</td><td>${fmt(p.reb)}</td><td>${fmt(p.ast)}</td><td>${fmt(p.stl)}</td><td>${fmt(p.blk)}</td><td>${fmt(p.pts)}</td>
@@ -459,9 +489,15 @@
       <td>$${fmt(V.base[i], 0)}</td><td>${t != null ? "-" : "$" + fmt(V.live[i], 0)}</td><td>${t != null ? esc(S.names[t]) : "$" + fmt(V.fit[i], 0)}</td>${extra || ""}</tr>`;
   }
   function injTag(pid) {
-    const v = INJ[pid]; if (!v) return "";
-    const d = String(v[0]).toLowerCase(), k = d === "out" ? "OUT" : d === "doubtful" ? "D" : d === "questionable" ? "Q" : d.slice(0, 3).toUpperCase();
-    return ` <span class="neg" title="${esc(v[1])} (${esc(v[2])})">${k}</span>`;
+    const v = INJ[pid], c = CBS[pid], long = injText(pid);
+    if (!v && !c) return "";
+    const d = v ? String(v[0]).toLowerCase() : "";
+    let k = d === "out" ? "OUT" : d === "doubtful" ? "D" : d === "questionable" ? "Q" : d ? d.slice(0, 3).toUpperCase() : "";
+    if (long) k = (d === "out" ? "OUT, " : "") + long;
+    else if (isGTD(pid)) k = k && k !== "OUT" ? `${k}, GTD` : k === "OUT" ? "OUT" : "GTD";
+    if (!k) return "";
+    const title = [v && `${v[1]} (${v[2]})`, c && `CBS: ${c[0]}${c[1] ? ", " + c[1] : ""} (${c[4]})`].filter(Boolean).join(" | ");
+    return ` <span class="neg" title="${esc(title)}">${esc(k)}</span>`;
   }
   function soFar(pid) {
     const g = ACT[pid]; if (!g || !g.length) return "";
@@ -551,12 +587,12 @@
     if (!w || !LAST) return o;
     const horizon = new Date(LAST + "T12:00:00Z"); horizon.setUTCDate(horizon.getUTCDate() + 7);
     if (w.start > horizon.toISOString().slice(0, 10)) return o;
-    Object.keys(INJ).forEach((pid) => { if (irEligible(pid)) o[+pid] = true; });
+    Object.keys(INJ).forEach((pid) => { if (espnOut(pid)) o[+pid] = true; });
     return o;
   }
   // weekly line: only games played (or projected) while in the starting lineup count
   const line = (t, w) => memo(`L${t}|${w.start}`, () => FX.weekLine(teamPlayers(t), w,
-    { actual: ACT, last: LAST, out: outMap(w), starts: (pid, d) => startSet(t, d).has(pid) }));
+    { actual: ACT, last: LAST, out: outMap(w), starts: (pid, d) => startSet(t, d).has(pid) && (d <= (LAST || "") || !cbsOutOn(pid, d)) }));
   function curWeekK() {                     // league week holding TODAY (or the next one)
     if (!S.schedule) return 1;
     for (let k = 1; k <= S.schedule.length; k++) { const w = WK(k); if (w && w.end >= TODAY) return k; }
@@ -698,7 +734,7 @@
   let lsel = { d: null };
   function moveIR(t, pid, on) {
     if (on) {
-      if (!irEligible(pid)) { alert(`${pname(pid)} is not listed OUT on the injury report, so he can't go on IR.`); return false; }
+      if (!irEligible(pid)) { alert(`${pname(pid)} is not listed OUT (ESPN) and has no future return date (CBS), so he can't go on IR.`); return false; }
       if (irList(t).length >= (S.ir || 0)) { alert(`All ${S.ir || 0} IR slot(s) are full.`); return false; }
       S.irl[t].push(pid);
     } else {
@@ -728,12 +764,12 @@
     };
     const vcell = (pid) => { const c = byC[pid]; return c ? `<td class="${c.why ? "muted" : ""}">${fmt(c.v - 10, 1)}</td>` : "<td></td>"; };
     const irBtn = (pid) => (irEligible(pid) && irList(t).length < (S.ir || 0) && !locked ? `<button class="link-btn fx-ir" data-pid="${pid}">to IR</button>` : "");
-    const pl = (pid) => { const p = P[byPid[pid]]; return `<b>${esc(p.n)}</b>${injTag(pid)} <small class="muted">${p.t} ${esc(p.pos)}</small>`; };
+    const pl = (pid) => { const p = P[byPid[pid]]; return `<b>${esc(p.n)}</b>${injTag(pid)} <small class="muted">${p.t} ${esc(posLabel(p))}</small>`; };
     const starters = FX.SLOTS.map((sl, j) => {
       const pid = cur[j];
       const opts = active(t).filter((x) => EL[byPid[x]].includes(j));
       const pick = locked ? (pid != null ? pl(pid) : `<span class="muted">(empty)</span>`)
-        : `<select class="fx-slot" data-j="${j}"><option value="">(empty)</option>${opts.map((x) => `<option value="${x}" ${x === pid ? "selected" : ""}>${esc(pname(x))} (${esc(P[byPid[x]].pos)})</option>`).join("")}</select>`;
+        : `<select class="fx-slot" data-j="${j}"><option value="">(empty)</option>${opts.map((x) => `<option value="${x}" ${x === pid ? "selected" : ""}>${esc(pname(x))} (${esc(posLabel(P[byPid[x]]))})</option>`).join("")}</select>`;
       return `<tr><td><b>${sl}</b></td><td class="col-text">${pick}${locked || pid == null ? "" : `<br><small class="muted">${P[byPid[pid]].t}${injTag(pid)}</small>`}</td>
         <td class="col-text">${pid != null ? status(pid) : ""}</td>${pid != null ? vcell(pid) : "<td></td>"}<td>${pid != null ? irBtn(pid) : ""}</td></tr>`;
     }).join("");
@@ -741,9 +777,10 @@
     const bench = active(t).filter((pid) => !inLU.has(pid)).map((pid) =>
       `<tr><td>BN</td><td class="col-text">${pl(pid)}</td><td class="col-text">${status(pid)}</td>${vcell(pid)}<td>${irBtn(pid)}</td></tr>`).join("");
     const ir = irList(t).map((pid) => {
-      const v = INJ[pid], okIR = irEligible(pid);
+      const v = INJ[pid], okIR = irEligible(pid), c = CBS[pid];
       return `<tr><td>IR</td><td class="col-text">${pl(pid)}</td><td class="col-text">${v ? `<small>${esc(v[1])} (${esc(v[2])})</small>` : ""}
-        ${okIR ? "" : `<br><span class="neg">no longer listed OUT: activate him (adds are blocked until you do)</span>`}</td><td></td>
+        ${c ? `<br><small class="muted">CBS: ${esc(c[0])}${c[1] ? ", " + esc(c[1]) : ""}</small>` : ""}
+        ${okIR ? "" : `<br><span class="neg">no longer out: activate him (adds are blocked until you do)</span>`}</td><td></td>
         <td><button class="link-btn fx-act" data-pid="${pid}">activate</button></td></tr>`;
     }).join("");
     // start / sit with reasons
@@ -771,8 +808,8 @@
         <label><input type="checkbox" id="fx-auto" ${S.autoMy ? "checked" : ""}> auto-start best lineup on days I haven't set</label></div>
       <p class="note">${locked ? `<b>${d} is locked</b> (games played). ` : ""}Lineup for <b>${d}</b>: ${explicit ? "set by you" : S.autoMy ? "auto (best lineup)" : "carried forward from your last set lineup"}.
         ${ng(cur)} of ${active(t).length} active players start with a game. Value = per-game category z (your punts and needs weighted), only on days his team plays.
-        Eligibility: listed position${flex() ? " plus adjacent (SG/SF wings, PF/C bigs)" : ""}; G = PG/SG, F = SF/PF, UTIL = anyone; unlisted rookies are UTIL only.
-        IR: ${irList(t).length}/${S.ir || 0} used; only players listed OUT can go on IR, and IR players don't count against the ${S.roster}-man roster.</p>
+        Eligibility: ESPN fantasy positions where available; otherwise the listed position${flex() ? " plus adjacent (SG/SF wings, PF/C bigs)" : ""}; G = PG/SG, F = SF/PF, UTIL = anyone; unlisted rookies are UTIL only.
+        IR: ${irList(t).length}/${S.ir || 0} used; only players listed OUT (ESPN) or with a future return date / out for season (CBS${D_CBS_ASOF()}) can go on IR, and IR players don't count against the ${S.roster}-man roster.</p>
       <h3 class="sub-head">Suggested lineup for ${d} ${same ? `<span class="muted">your lineup already matches</span>` :
         `<span class="muted">starts ${ng(sug)} games (yours ${ng(cur)}), value ${fmt(val(sug), 1)} vs ${fmt(val(cur), 1)}</span>`}</h3>
       ${locked ? "" : `<div class="controls"><button class="btn" id="fx-apply" ${same && explicit ? "disabled" : ""}>Apply suggested lineup</button>
@@ -824,8 +861,10 @@
       const own = owned(), fa = P.map((_, i) => i).filter((i) => own[P[i].pid] == null);
       const topFA = W.map((w) => fa.map((i) => [i, FX.zsum(Z[i], w)]).sort((a, b) => b[1] - a[1]).slice(0, 6).map((x) => x[0]));
       // consensus value = pre-draft auction $ on equal-weight season z (what rankings say a player is worth)
-      const cons = FX.auction(Z, P.map((_, i) => i), nT() * S.roster, nT() * S.budget);
-      return { days, weeks, W, fa, topFA, cons, vec: {}, luc: {}, dv: {}, mask: {} };
+      // ... scaled by the share of his team's remaining games he is expected to be back for (CBS return date)
+      const c0 = FX.auction(Z, P.map((_, i) => i), nT() * S.roster, nT() * S.budget), share = P.map((_, i) => availShare(i));
+      const cons = P.map((_, i) => c0[i] * share[i]);
+      return { days, weeks, W, fa, topFA, cons, share, vec: {}, luc: {}, dv: {}, mask: {} };
     });
   }
   function pvec(i, X) {                     // per-start weekly contribution: 10 stats + 6 variances
@@ -840,7 +879,7 @@
     const ix = []; pids.forEach((pid) => { const i = byPid[pid]; if (i != null) ix.push(i); });
     ix.sort((a, b) => a - b);
     const acc = new Float64Array(16), dv = X.dv[t] || (X.dv[t] = {}), w = X.W[t];
-    const mk = ix.map((i) => (i in X.mask ? X.mask[i] : (X.mask[i] = X.days.reduce((m, d, k) => m | (PLAYS[d].has(P[i].t) ? 1 << k : 0), 0))));
+    const mk = ix.map((i) => (i in X.mask ? X.mask[i] : (X.mask[i] = X.days.reduce((m, d, k) => m | (PLAYS[d].has(P[i].t) && !cbsOutOn(P[i].pid, d) ? 1 << k : 0), 0))));
     X.days.forEach((d, k) => {
       const on = [];
       for (let j = 0; j < ix.length; j++) if (mk[j] >> k & 1) on.push(ix[j]);
@@ -893,7 +932,7 @@
     const D0 = S0.map((x, t) => dists(rosterLine(x.r, t, X)));
     const base = D0.map((Dt, t) => expWins(t, Dt, D0));
     const cz = (pids) => pids.reduce((s, pid) => s + X.cons[byPid[pid]], 0);                       // consensus $
-    const fz = (pids, t) => pids.reduce((s, pid) => s + FX.zsum(Z[byPid[pid]], X.W[t]), 0);       // their own need-weighted value
+    const fz = (pids, t) => pids.reduce((s, pid) => s + FX.zsum(Z[byPid[pid]], X.W[t]) * X.share[byPid[pid]], 0);   // their need-weighted z, injury-scaled
     const pairs = (a) => { const o = []; for (let i = 0; i < a.length; i++) for (let j = i + 1; j < a.length; j++) o.push([a[i], a[j]]); return o; };
     const top = (t, n) => active(t).slice().sort((a, b) => FX.zsum(Z[byPid[b]], X.W[t]) - FX.zsum(Z[byPid[a]], X.W[t])).slice(0, n);
     const mine = active(me), out = [];
@@ -922,7 +961,9 @@
         const em = expWins(me, Dm, ln), et = expWins(t, Dt, ln);
         const dMe = em.tot - base[me].tot, dThem = et.tot - base[t].tot;
         if (dMe < 0.05) return;
-        const dCons = cz(A) - cz(B), dFit = fz(A, t) - fz(B, t);
+        // their consensus gain also pays for any player they must drop (and credits a free agent they add)
+        const extra = st.add.slice(S0[t].add.length);
+        const dCons = cz(A) - cz(B) - cz(st.drop) + cz(extra), dFit = fz(A, t) - fz(B, t) - fz(st.drop, t) + fz(extra, t);
         let kind = null;
         if (dThem >= 0.02) kind = "ww";
         else if (dMe >= 0.12 && dCons >= 2) kind = "wl";
@@ -952,7 +993,9 @@
         ? `Both win more categories: you gain ${x.gMe.join(", ") || "overall"}; they gain ${x.gThem.join(", ") || "overall"} (${x.dCons > 0 ? "+" : ""}$${fmt(x.dCons, 0)} rankings value).`
         : `Looks like a win to them: <b>${x.dCons > 0 ? "+" : ""}$${fmt(x.dCons, 0)}</b> consensus value (rankings $), ${sg(x.dFit, 1)} z on their needs;
            but their category wins move ${sg(x.dThem)}/wk. You gain ${x.gMe.join(", ") || "overall"}.`;
-      const notes = [x.nm && `you ${x.nm}`, x.nt && `they ${x.nt}`].filter(Boolean).join("; ");   // forced roster moves
+      const X = tradeCtx(), inj = x.A.concat(x.B).filter((pid) => X.share[byPid[pid]] < 0.999)
+        .map((pid) => `${pname(pid)} ${injText(pid)}: rankings value counted at ${fmt(100 * X.share[byPid[pid]], 0)}%`);
+      const notes = [x.nm && `you ${x.nm}`, x.nt && `they ${x.nt}`, ...inj].filter(Boolean).join("; ");   // forced moves + injury discounts
       return `<tr><td class="col-text"><b>${x.kind === "ww" ? `<span class="pos">Win-win</span>` : `<span class="neg">Win-lose</span> they'd accept`}</b><br><small class="muted">${esc(S.names[x.t])}</small></td>
         <td class="col-text">You send ${names(x.A)}<br>You get ${names(x.B)}</td><td>${sg(x.dMe)}</td><td>${sg(x.dThem)}</td>
         <td class="col-text"><small>${why}${notes ? ` <span class="muted">(${esc(notes)})</span>` : ""}</small></td>
@@ -964,6 +1007,7 @@
         league over the next ${tradeCtx().days.length} game days, starting each day's best legal lineup by that team's own needs${S.punt.length ? ` (your punts, ${S.punt.map((c) => CAT_LABEL[c]).join(", ")}, ignored for you)` : ""}.
         <b>Win-win</b>: both teams project to win more categories. <b>Win-lose they'd accept</b>: you gain at least 0.12 cats/wk, their category fit gets worse,
         but they receive at least $2 more consensus value (pre-draft auction $ from equal-weight season z: how rankings and most managers price players), so it looks like a win to them.
+        Injured players' consensus value is scaled by the share of remaining games after their CBS return date (out for season = $0), and their games before it don't score.
         Open roster spots are filled with the best free agent before and after, so a 2-for-1 isn't credited for a spot you could fill anyway.</p>
       <div class="conf-toggle fx-tf">${[["all", "All"], ["ww", "Win-win"], ["wl", "Win-lose they'd accept"]].map(([k, l]) =>
         `<button data-k="${k}" class="${k === tfilt ? "on" : ""}">${l}</button>`).join("")}</div>

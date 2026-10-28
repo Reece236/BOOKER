@@ -1162,10 +1162,33 @@ def build_fantasy():
                                       str(r.snapshot_utc)[:10]]
     except Exception as exc:          # log unreachable -> no statuses, page still works
         print(f"fantasy: injury log unavailable ({exc})")
+    # ESPN fantasy POSITION ELIGIBILITY (data_ingest/fetch_espn_positions.py): "PG,SG" etc.
+    # and CBS injury RETURN DATES (data_ingest/fetch_cbs_injuries.py), matched by name
+    from forecast import player_impacts as pi
+    by_nm = {pi.norm_name(r["n"]): r for r in rows}
+    n_el = 0
+    ep = CACHE / "espn_positions.csv"
+    if ep.exists():
+        for e in pd.read_csv(ep).itertuples():
+            r = by_nm.get(pi.norm_name(e.name))
+            if r is not None and isinstance(e.positions, str) and e.positions:
+                r["elig"] = e.positions; n_el += 1
+    inj_cbs, cbs_date = {}, None
+    cp = CACHE / "injuries_cbs.csv"
+    if cp.exists():
+        cbs_date = pd.Timestamp(cp.stat().st_mtime, unit="s").strftime("%Y-%m-%d")
+        for c in pd.read_csv(cp).itertuples():
+            r = by_nm.get(pi.norm_name(c.name))
+            if r is not None:
+                inj_cbs[str(r["pid"])] = [str(c.status), str(c.injury) if isinstance(c.injury, str) else "",
+                                          c.return_date if isinstance(c.return_date, str) else None,
+                                          int(c.out_season), str(c.updated)]
     print(f"fantasy: {len(rows)} player projections for 2027; {len(actual)} players with real games "
-          f"(through {last_date}); {len(injuries)} injury statuses")
+          f"(through {last_date}); {len(injuries)} injury statuses; {n_el} with ESPN eligibility; "
+          f"{len(inj_cbs)} CBS injury lines")
     return {"season": 2027, "players": rows, "actual": actual, "lastActual": last_date,
-            "injuries": injuries, "cats": ["fg", "ft", "tpm", "reb", "ast", "stl", "blk", "pts"]}
+            "injuries": injuries, "injCbs": inj_cbs, "injCbsAsOf": cbs_date,
+            "cats": ["fg", "ft", "tpm", "reb", "ast", "stl", "blk", "pts"]}
 
 
 def build_diagnostics(players):
