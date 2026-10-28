@@ -1383,6 +1383,158 @@
     return tradeRoster(team).filter((p) => !outIds.has(p.pid)).concat(inc);
   }
 
+  // ---- Lineup balance (descriptive; NOT a model term) ----------------------------
+  // Per-player profile from the latest real season: skill percentiles + raw usage %.
+  // Usage comes from role.usage (raw USG%, present through the latest season) with a
+  // fallback to skills.usage.val (also raw USG%). Thresholds follow our 2026-10-26
+  // stint-residual tests (actual net minus additive BookerFormer sum, strict panel):
+  //   two players with USG >= 27% together: ~-1.0 pts/100 below additive, 7/7 seasons
+  //   2019-25 (t ~ -2.2..-2.5) -- too small to move win projections, so a flag only;
+  //   >=1 rim protector: weak +0.4-0.6/100, a second adds nothing;
+  //   shooter counts / creator x shooter / second creator: null; TOV + REB: context.
+  const LB_ALPHA_USG = 27, LB_SHOOTER_PCT = 60, LB_RIM_PCT = 80, LB_PM_PCT = 70,
+    LB_TOV_PCT = 25, LB_REB_PCT = 70, LB_TRADE_TOP = 6;
+  let _lbProf = null;
+  function lbProfile(pid) {
+    if (!_lbProf) {
+      _lbProf = {};
+      const best = {};
+      (D.players || []).forEach((p) => {
+        if (p.predictive) return;
+        const cur = best[p.pid] || (best[p.pid] = { sk: null, skS: -1, usg: null, usgS: -1 });
+        if (p.skills && p.season > cur.skS) { cur.sk = p.skills; cur.skS = p.season; }
+        const u = p.role && p.role.usage != null ? p.role.usage
+          : (p.skills && p.skills.usage && p.skills.usage.val != null ? p.skills.usage.val : null);
+        if (u != null && p.season > cur.usgS) { cur.usg = u; cur.usgS = p.season; }
+      });
+      Object.keys(best).forEach((k) => {
+        const b = best[k], sk = b.sk || {};
+        const pc = (key) => (sk[key] && sk[key].pct != null ? sk[key].pct : null);
+        const rim = [pc("rim_protect"), pc("rim_deterrence")].filter((v) => v != null);
+        _lbProf[k] = {
+          usg: b.usg, three: pc("three_pct"), rim: rim.length ? Math.max.apply(null, rim) : null,
+          pm: pc("playmaking"), sec: pc("ball_security"), reb: pc("rebounding"), has: !!b.sk,
+        };
+      });
+    }
+    return _lbProf[pid] || null;
+  }
+  const lbIsAlpha = (p) => { const f = lbProfile(p.pid); return !!(f && f.usg != null && f.usg >= LB_ALPHA_USG); };
+  function lbTopFive(roster, n) {
+    return roster.filter((r) => r.minutes > 0).slice().sort((a, b) => b.minutes - a.minutes).slice(0, n || 5);
+  }
+  // rough share of team minutes with 2+ alphas on the floor, treating each player's
+  // on-court time as independent (minutes / 82*48) -- real staggering lowers this.
+  function lbTwoAlphaShare(roster) {
+    const qs = roster.filter((r) => r.minutes > 0 && lbIsAlpha(r)).map((r) => Math.min(1, r.minutes / (82 * 48)));
+    if (qs.length < 2) return 0;
+    let p0 = 1; qs.forEach((q) => { p0 *= 1 - q; });
+    let p1 = 0; qs.forEach((q, i) => { let t = q; qs.forEach((r, j) => { if (j !== i) t *= 1 - r; }); p1 += t; });
+    return Math.max(0, 1 - p0 - p1);
+  }
+  const lbNames = (list) => list.map((p) => p.player.split(" ").slice(-1)[0]).join(", ");
+  function lineupBalance(roster) {
+    const five = lbTopFive(roster);
+    if (five.length < 5) return null;
+    const P = five.map((r) => ({ r, f: lbProfile(r.pid) || {} }));
+    const known = P.filter((x) => x.f.has).length;
+    const by = (fn) => P.filter((x) => fn(x.f)).map((x) => x.r);
+    const alphas = by((f) => f.usg != null && f.usg >= LB_ALPHA_USG);
+    const shooters = by((f) => f.three != null && f.three >= LB_SHOOTER_PCT);
+    const rims = by((f) => f.rim != null && f.rim >= LB_RIM_PCT);
+    const pms = by((f) => f.pm != null && f.pm >= LB_PM_PCT);
+    const loose = by((f) => f.sec != null && f.sec <= LB_TOV_PCT);
+    const rebs = by((f) => f.reb != null && f.reb >= LB_REB_PCT);
+    const share = lbTwoAlphaShare(roster);
+    const items = [];
+    items.push({
+      st: alphas.length >= 2 ? "bad" : "ok",
+      name: "High-usage players",
+      val: `${alphas.length} with USG ≥ ${LB_ALPHA_USG}%` + (alphas.length ? ` (${lbNames(alphas)})` : ""),
+      why: alphas.length >= 2
+        ? "Two-alpha: lineups with two high-usage players ran about 1 pt/100 below their combined ratings. One ball, one primary attacker (Bible: “stop the ball”; spacing, timing and movement over isolation)."
+        : "No two-alpha overlap in the starting five. Bible: the ball-handler is the most dangerous player, and two of them share one ball.",
+      ev: "tested: ≈ −1.0 pts/100, negative in 7 of 7 seasons 2019–25 (t ≈ −2.2 to −2.5)", evc: "strong",
+      extra: share > 0.005 ? `Rotation-wide: about ${Math.round(share * 100)}% of minutes would have 2+ high-usage players together if their minutes overlapped at random; staggering lowers this.` : "",
+    });
+    items.push({
+      st: rims.length ? "ok" : "warn", name: "Rim protector",
+      val: rims.length ? `${rims.length} (${lbNames(rims)})` : "none",
+      why: "Bible: “protect the rim first”; the low man is the first line at the rim. One is enough; a second adds nothing measurable.",
+      ev: "tested: weak, +0.4 to +0.6 pts/100 for having one", evc: "weak",
+    });
+    items.push({
+      st: shooters.length >= 3 ? "ok" : "warn", name: "Shooters",
+      val: `${shooters.length} of 5 at ≥ ${LB_SHOOTER_PCT}th pct 3P`,
+      why: "Bible: non-shooters shrink the floor and let help sit in the paint. Shown for context only.",
+      ev: "not predictive in our tests (shooter counts, creator × shooter)", evc: "null",
+    });
+    items.push({
+      st: pms.length ? "ok" : "warn", name: "Ball-handling / playmaking",
+      val: pms.length ? `${pms.length} (${lbNames(pms)})` : "none ≥ 70th pct",
+      why: "Someone has to run offense against a set defense. Shown for context; a second creator is not a bonus.",
+      ev: "not predictive in our tests (second creator null)", evc: "null",
+    });
+    items.push({
+      st: loose.length >= 2 ? "warn" : "ok", name: "Live-ball turnover risk",
+      val: loose.length ? `${loose.length} bottom-quartile ball security (${lbNames(loose)})` : "no bottom-quartile ball handlers",
+      why: "Bible: live-ball turnovers are worse than dead-ball ones because they feed the other team's transition.",
+      ev: "descriptive context only", evc: "ctx",
+    });
+    items.push({
+      st: rebs.length ? "ok" : "warn", name: "Rebounding",
+      val: rebs.length ? `${rebs.length} at ≥ ${LB_REB_PCT}th pct (${lbNames(rebs)})` : `none ≥ ${LB_REB_PCT}th pct`,
+      why: "Ending defensive possessions with the board.",
+      ev: "descriptive context only", evc: "ctx",
+    });
+    return { five, items, known, alphas };
+  }
+  function renderLineupBalance(roster) {
+    const box = document.getElementById("ll-balance");
+    if (!box) return;
+    const b = lineupBalance(roster);
+    if (!b) { box.innerHTML = `<p class="result-note">Needs at least 5 players with minutes.</p>`; return; }
+    const ICON = { ok: "✓", warn: "!", bad: "✕" };
+    box.innerHTML =
+      `<p class="result-note">Projected starting five (top 5 in minutes): <b>${b.five.map((r) => r.player).join(", ")}</b>.`
+      + (b.known < 5 ? ` ${5 - b.known} without skill data.` : "") + `</p>`
+      + `<div class="lb-list">` + b.items.map((it) =>
+        `<div class="lb-item lb-${it.st}"><span class="lb-ic" aria-hidden="true">${ICON[it.st]}</span>`
+        + `<div class="lb-body"><div class="lb-head"><span class="lb-name">${it.name}</span><span class="lb-val">${it.val}</span></div>`
+        + `<div class="lb-why">${it.why}</div>`
+        + (it.extra ? `<div class="lb-why">${it.extra}</div>` : "")
+        + `<div class="lb-ev lb-ev-${it.evc}">${it.ev}</div></div></div>`).join("") + `</div>`
+      + `<p class="result-note">Thresholds: USG ≥ ${LB_ALPHA_USG}% (latest season), 3P ≥ ${LB_SHOOTER_PCT}th pct, rim protection or rim deterrence ≥ ${LB_RIM_PCT}th, playmaking ≥ ${LB_PM_PCT}th, ball security ≤ ${LB_TOV_PCT}th, rebounding ≥ ${LB_REB_PCT}th. Descriptive. Nothing here changes the projected net, wins or title odds above.</p>`;
+  }
+  // two-alpha conflict at the top of a rotation (top 6 by minutes -- starters plus the
+  // first man off the bench all share heavy floor time) before/after a trade
+  function tradeAlphaTag(team, out, inc) {
+    if (team === "FA") return null;
+    const before = lbTopFive(tradeRoster(team), LB_TRADE_TOP).filter(lbIsAlpha);
+    const after = lbTopFive(rosterAfter(team, out, inc), LB_TRADE_TOP).filter(lbIsAlpha);
+    const b2 = before.length >= 2, a2 = after.length >= 2;
+    if (!b2 && !a2) return null;
+    const kind = a2 && !b2 ? "new" : b2 && !a2 ? "removed" : "kept";
+    return { team, kind, before, after };
+  }
+  function tradeAlphaHtml(tags) {
+    const list = tags.filter(Boolean);
+    if (!list.length) return "";
+    const MSG = "Two high-usage creators: lineups with both have run ~1 pt/100 below their combined ratings (2019–25); descriptive, not in the win projection.";
+    return `<div class="lb-trade"><div class="fp-sub">Two-alpha check (top ${LB_TRADE_TOP} in minutes, USG ≥ ${LB_ALPHA_USG}%)</div>` + list.map((t) => {
+      const nm = (arr) => arr.map((p) => p.player).join(" + ");
+      if (t.kind === "new") return `<div class="lb-item lb-bad"><span class="lb-ic" aria-hidden="true">✕</span><div class="lb-body">`
+        + `<div class="lb-head"><span class="lb-name"><span class="team-tag">${t.team}</span> two-alpha created</span><span class="lb-val">${nm(t.after)}</span></div>`
+        + `<div class="lb-why">${MSG}</div></div></div>`;
+      if (t.kind === "removed") return `<div class="lb-item lb-ok"><span class="lb-ic" aria-hidden="true">✓</span><div class="lb-body">`
+        + `<div class="lb-head"><span class="lb-name"><span class="team-tag">${t.team}</span> two-alpha removed</span><span class="lb-val">was ${nm(t.before)}</span></div>`
+        + `<div class="lb-why">This deal breaks up a pairing of high-usage creators at the top of the rotation. Lineups with both have run ~1 pt/100 below their combined ratings (2019–25); descriptive, not in the win projection.</div></div></div>`;
+      return `<div class="lb-item lb-warn"><span class="lb-ic" aria-hidden="true">!</span><div class="lb-body">`
+        + `<div class="lb-head"><span class="lb-name"><span class="team-tag">${t.team}</span> two-alpha unchanged</span><span class="lb-val">${nm(t.after)}</span></div>`
+        + `<div class="lb-why">${MSG}</div></div></div>`;
+    }).join("") + `</div>`;
+  }
+
   // ---- championship-odds model for the trade screen ----
   // Saturating fit of title odds vs team net, calibrated to the season's bracket-sim
   // champ%s, so Δtitle-odds respects diminishing returns: mid-tier contenders gain the
@@ -1506,6 +1658,7 @@
     const rost = LL.roster.filter((r) => r.minutes > 0);
     const filled = rost.reduce((a, r) => a + r.minutes, 0);
     const out = $("#ll-out");
+    renderLineupBalance(rost);
     if (filled <= 0 || rost.length < 5) { out.innerHTML = `<p class="result-note">Add at least 5 players with minutes.</p>`; return; }
     // A team must fill a fixed 240-min/game budget. Minutes the roster leaves
     // unfilled go to a replacement-level player rather than renormalizing the
@@ -1984,6 +2137,7 @@
     $("#trade-cards").innerHTML = `<div class="scoreboard">
       <div class="sb-verdict ${vcls}"><span>${verdict}</span>${legalHtml}</div>
       <div class="sb-grid ${faB ? "solo" : ""}">${teamCard(ta, wA0, dA, chA0, chA1, outA, inA)}${faB ? "" : teamCard(tb, wB0, dB, chB0, chB1, outB, inB)}</div>
+      ${tradeAlphaHtml([tradeAlphaTag(ta, outA, inA), tradeAlphaTag(tb, outB, inB)])}
     </div>`;
 
     // --- trade impact breakdown: skill profile, timeline (age), depth (minutes) ---
