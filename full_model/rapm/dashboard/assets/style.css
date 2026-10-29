@@ -654,7 +654,14 @@ tr.me td{background:rgba(31,92,67,.08)}
 .fx-odds{font-size:15px}
 .fx-trades td small{display:inline-block; min-width:200px; max-width:340px; white-space:normal}
 #fx-root select.fx-slot{max-width:190px}
+.fx-espn{display:flex; flex-direction:column; gap:3px; border:1px solid var(--rule); border-left:3px solid var(--ink);
+  background:var(--panel-2); padding:8px 10px; margin:0 0 10px; font-size:12.5px; overflow-wrap:anywhere}
+.fx-espn code,.fx-imp-box code{font-family:var(--mono); font-size:11.5px}
+label.fx-imp{cursor:pointer}
+label.btn.fx-imp{margin-top:0; color:#fff; text-transform:none; letter-spacing:0; font-size:12.5px}
+.fx-nav label.link-btn.fx-imp{font-size:12px; text-transform:none; letter-spacing:0; font-weight:400}
 @media (max-width:640px){
+  .fx-imp-box{grid-template-columns:1fr}
   .fx-trades td small{min-width:180px}
   #fx-root select.fx-slot{max-width:150px}
 }

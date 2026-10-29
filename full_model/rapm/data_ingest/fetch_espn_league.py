@@ -3,7 +3,7 @@
 Run on your own machine; the output is a JSON file you load with the Fantasy page's
 "Import ESPN league" button. Nothing is committed or published (the site is public).
 
-    python data_ingest/fetch_espn_league.py 1067532827            # -> ~/Downloads/booker_league_1067532827.json
+    python data_ingest/fetch_espn_league.py 1067532827 --me YourEspnName   # -> ~/Downloads/booker_league_1067532827.json
     python data_ingest/fetch_espn_league.py 1067532827 --out x.json --season 2027
 
 Public leagues need no login. For a PRIVATE league put {"espn_s2": "...", "SWID": "{...}"}
@@ -53,6 +53,7 @@ def main():
     ap.add_argument("league_id", type=int)
     ap.add_argument("--season", type=int, default=2027)
     ap.add_argument("--out", default=None)
+    ap.add_argument("--me", default=None, help="your ESPN display name: the app opens on your team")
     a = ap.parse_args()
     ck_path = Path.home() / ".booker_espn.json"
     cookies = json.load(open(ck_path)) if ck_path.exists() else None
@@ -117,7 +118,7 @@ def main():
                       "record": {"w": rec.get("wins", 0), "l": rec.get("losses", 0), "t": rec.get("ties", 0)},
                       "roster": roster})
 
-    out = {"source": "espn", "id": a.league_id, "season": a.season, "name": st.get("name"),
+    out = {"source": "espn", "id": a.league_id, "me": a.me, "season": a.season, "name": st.get("name"),
            "fetched": dt.datetime.now().isoformat(timespec="minutes"), "cats": cats, "slots": counts,
            "playoffTeams": sched.get("playoffTeamCount"), "regularWeeks": reg_weeks,
            "currentWeek": status.get("currentMatchupPeriod"), "teams": teams, "weeks": weeks}

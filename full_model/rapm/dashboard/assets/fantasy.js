@@ -226,7 +226,7 @@
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   let S = null, P = [], Z = [], ZG = [], byPid = {}, WEEKS = [], ACT = {}, LAST = null, INJ = {}, CBS = {}, GLEFT = {};
-  let PLAYS = {}, OPP = {}, DATES = [], ACTD = {}, TODAY = null, OUTH = null, EL = [];
+  let PLAYS = {}, OPP = {}, DATES = [], ACTD = {}, TODAY = null, OUTH = null, EL = [], GAMES = [];
   let M = {};                                   // per-render memo (lineups, lines, weights)
   const fresh = () => (M = {});
   const memo = (k, f) => (k in M ? M[k] : (M[k] = f()));
@@ -260,7 +260,7 @@
     CBS = D.fantasy.injCbs || {};          // {pid: [status, injury, returnDate|null, outSeason 0/1, updated]}
     Object.entries(ACT).forEach(([pid, rows]) => (ACTD[pid] = new Set(rows.map((r) => r[0]))));
     // schedule by day: who plays, opponent, and "today" = first date with an unplayed game
-    const G = (D.games || []).filter((x) => x.season === D.fantasy.season && x.type !== "P");
+    const G = GAMES = (D.games || []).filter((x) => x.season === D.fantasy.season && x.type !== "P");
     G.forEach((x) => {
       (PLAYS[x.date] = PLAYS[x.date] || new Set()).add(x.home).add(x.away);
       OPP[x.date] = OPP[x.date] || {}; OPP[x.date][x.home] = "vs " + x.away; OPP[x.date][x.away] = "@" + x.home;
@@ -283,7 +283,7 @@
   function recomputeZ() {
     Z = FX.zscores(P, S.teams * S.roster);
     ZG = FX.zscores(P.map((p) => ({ ...p, g: 1 })), S.teams * S.roster);      // per-game z, for start/sit
-    EL = P.map((p) => FX.slotIdx(p.pos, S.posFlex !== false, p.elig));
+    EL = P.map((p) => FX.slotIdx(p.pos, S.posFlex !== false, eligOf(p)));
     fresh();
   }
 
@@ -350,7 +350,8 @@
     return G.length ? G.filter((d) => d >= v[2]).length / G.length : 1;
   }
   const D_CBS_ASOF = () => (window.BOOKER && window.BOOKER.fantasy.injCbsAsOf ? ` as of ${window.BOOKER.fantasy.injCbsAsOf}` : "");
-  const posLabel = (p) => (p.elig ? String(p.elig).replace(/,/g, "/") : p.pos);
+  const eligOf = (p) => (S && S.espn && S.espn.elig && S.espn.elig[p.pid]) || p.elig;      // imported ESPN league positions win
+  const posLabel = (p) => (eligOf(p) ? String(eligOf(p)).replace(/,/g, "/") : p.pos);
   const mdy = (iso) => new Date(iso + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
   function injText(pid) {                  // "out until ~Nov 20 (Foot)", "out for season (Knee)", ...
     const v = CBS[pid];
@@ -427,14 +428,22 @@
                   ["teams", "Rosters & moves"], ["data", "Save / load"]];
     fresh();
     const cur = S.view || (S.phase === "setup" ? "setup" : S.phase === "draft" ? "draft" : "season");
-    root.innerHTML = `<div class="controls fx-nav">${tabs.map(([k, t]) =>
-      `<button class="link-btn${k === cur ? " on" : ""}" data-fx-view="${k}">${t}</button>`).join(" | ")}</div><div id="fx-body"></div>`;
+    const E = S.espn;
+    root.innerHTML = `${E ? `<div class="fx-espn"><span><b>ESPN league ${esc(E.name)}</b>, imported ${esc(String(E.fetched).replace("T", " "))}</span>
+        <small class="muted">Refresh: run <code>python data_ingest/fetch_espn_league.py ${esc(E.id)}${E.me ? " --me " + esc(E.me) : ""}</code> and import again.</small>
+        ${E.unmatched.length ? `<small class="neg">${E.unmatched.length} ESPN player${E.unmatched.length > 1 ? "s" : ""} not matched to BOOKER projections (left off rosters): ${E.unmatched.map(esc).join("; ")}</small>` : `<small class="muted">All ${E.matched} rostered players matched.</small>`}
+        ${E.illegal.length ? `<small class="neg">ESPN slots not legal under BOOKER eligibility (kept): ${E.illegal.map(esc).join("; ")}</small>` : ""}</div>` : ""}
+      <div class="controls fx-nav">${tabs.map(([k, t]) =>
+      `<button class="link-btn${k === cur ? " on" : ""}" data-fx-view="${k}">${t}</button>`).join(" | ")}
+      | <label class="link-btn fx-imp">Import ESPN league<input type="file" class="fx-espn-file" accept=".json,application/json" hidden></label></div><div id="fx-body"></div>`;
     ({ setup: renderSetup, draft: renderDraft, season: renderSeason, lineup: renderLineup, trades: renderTrades, teams: renderTeams, data: renderData }[cur] || renderSetup)();
   }
 
   function renderSetup() {
-    const locked = S.picks.length > 0;
+    const locked = S.picks.length > 0 || !!S.espn;
     $("#fx-body").innerHTML = `
+      <div class="controls fx-imp-box"><label class="btn fx-imp">Import ESPN league<input type="file" class="fx-espn-file" accept=".json,application/json" hidden></label>
+        <span class="muted">Load a file from <code>data_ingest/fetch_espn_league.py</code> to run your real ESPN league here (stays in this browser only).</span></div>
       <p class="note">Head-to-head categories: ${CATS.map((c) => CAT_LABEL[c]).join(", ")}. Projections are BOOKER's
         2026-27 per-game lines (Marcel-weighted three-season rates, regressed by stat, aged; projected minutes and games
         from the minutes model). Rookies without NBA stats carry a position-average placeholder line (marked R).</p>
@@ -454,8 +463,8 @@
         Starting lineup: ${FX.SLOTS.join(", ")} (G = PG/SG, F = SF/PF, UTIL = any) plus bench; roster size counts active players, IR is extra and holds only players listed OUT.</p>
       <h3 class="sub-head">Punt categories (your valuations ignore them)</h3>
       <div class="controls">${CATS.map((c) => `<label><input type="checkbox" class="fx-punt" value="${c}" ${S.punt.includes(c) ? "checked" : ""}> ${CAT_LABEL[c]}</label>`).join("")}</div>
-      <div class="controls"><button class="btn" id="fx-start">${locked ? "Back to draft" : "Start draft"}</button>
-        ${locked ? "" : `<span class="muted">${nT() * S.roster} roster spots, $${nT() * S.budget} total.</span>`}</div>`;
+      ${S.espn ? `<p class="note">Imported ESPN league: teams, roster size (${S.roster} active), IR (${S.ir}) and the schedule come from ESPN.</p>` : `<div class="controls"><button class="btn" id="fx-start">${locked ? "Back to draft" : "Start draft"}</button>
+        ${locked ? "" : `<span class="muted">${nT() * S.roster} roster spots, $${nT() * S.budget} total.</span>`}</div>`}`;
     const set = (k, v) => { S[k] = v; if (k === "teams" || k === "roster") { S.playoffTeams = Math.min(S.playoffTeams, S.teams); recomputeZ(); } save(); render(); };
     if (!locked) {
       $("#fx-teams").onchange = (e) => set("teams", +e.target.value);
@@ -474,7 +483,7 @@
     document.querySelectorAll("input[name=fx-my]").forEach((el) => (el.onchange = () => { S.my = +el.value; save(); }));
     document.querySelectorAll(".fx-punt").forEach((el) => (el.onchange = () => {
       S.punt = Array.from(document.querySelectorAll(".fx-punt:checked")).map((x) => x.value); save(); }));
-    $("#fx-start").onclick = () => { S.phase = S.phase === "setup" ? "draft" : S.phase; S.view = "draft"; save(); render(); };
+    if ($("#fx-start")) $("#fx-start").onclick = () => { S.phase = S.phase === "setup" ? "draft" : S.phase; S.view = "draft"; save(); render(); };
   }
 
   function playerRow(i, V, own, extra) {
@@ -508,6 +517,7 @@
     CATS.map((c) => `<th>z${CAT_LABEL[c]}</th>`).join("") + `<th data-k="z">Z</th><th data-k="base">Base $</th><th data-k="live">Live $</th><th data-k="fit">Fit $</th>`;
 
   function renderDraft() {
+    if (S.espn) { $("#fx-body").innerHTML = `<p class="note">This league was imported from ESPN, so there is no draft here. Rosters are on the Rosters & moves tab.</p>`; return; }
     if (S.phase === "setup") { S.phase = "draft"; save(); }
     const V = values(), own = owned(), R = rosters();
     const done = S.picks.length >= nT() * S.roster;
@@ -576,7 +586,24 @@
     ensureLineups(); save(); render();
   }
   const teamPlayers = (t) => active(t).map((pid) => P[byPid[pid]]).filter(Boolean);   // IR excluded
-  const WK = (k) => WEEKS[(S.startWeek || 1) - 1 + k - 1];          // league week k -> NBA week
+  const WK = (k) => (S.espn ? espnWeeks()[k - 1] : WEEKS[(S.startWeek || 1) - 1 + k - 1]);   // league week k -> dates
+  function weekRange(start, end, n) {       // a league week from explicit dates (ESPN weeks are not always Mon-Sun)
+    const w = { start, end, games: {}, dates: {}, n };
+    GAMES.forEach((x) => {
+      if (x.date < start || x.date > end) return;
+      [x.home, x.away].forEach((t) => { w.games[t] = (w.games[t] || 0) + 1; (w.dates[t] = w.dates[t] || []).push(x.date); });
+    });
+    return w;
+  }
+  const espnWeeks = () => memo("EW", () => S.espn.weeks.map((w) => weekRange(w.start, w.end, w.week)));
+  const espnAsOf = () => (S.espn ? String(S.espn.fetched).slice(0, 10) : null);
+  const espnFinal = (k) => { const e = S.espn && S.espn.weeks[k - 1]; return !!e && e.end < espnAsOf(); };
+  function espnCats(k, j) {                 // ESPN's category score for matchup j of week k (home side first)
+    const e = S.espn && S.espn.weeks[k - 1], m = e && e.matchups[j];
+    if (!m || !m.homeCats) return null;
+    const h = m.homeCats, n = (h.w || 0) + (h.l || 0) + (h.t || 0);
+    return { wA: h.w || 0, wB: h.l || 0, t: h.t || 0, n };
+  }
   function wkState(w) {
     if (!w || !LAST) return "future";
     if (w.end <= LAST) return "final";
@@ -606,7 +633,10 @@
     const [A, B] = pr, LA = line(A, w), LB = line(B, w), m = FX.matchup(LA, LB), pA = FX.matchProb(m);
     const me = A === S.my, pMe = me ? pA : 1 - pA, exp = CATS.reduce((s, c) => s + (me ? m[c].pA : 1 - m[c].pA), 0);
     const [Lm, Lo] = me ? [LA, LB] : [LB, LA];
+    const ec = S.espn ? espnCats(k, S.schedule[k - 1].indexOf(pr)) : null;
+    const es = ec && ec.n ? (me ? `${ec.wA}-${ec.wB}-${ec.t}` : `${ec.wB}-${ec.wA}-${ec.t}`) : null;
     return `<div class="fx-live"><b>Week ${k}: ${esc(S.names[S.my])} vs ${esc(S.names[me ? B : A])}</b>
+      ${es ? `<span class="fx-odds">ESPN now <b>${es}</b></span>` : ""}
       <span class="fx-odds ${pMe >= 0.5 ? "pos" : "neg"}">${pct(pMe)} to win</span>
       <small class="muted">expected ${fmt(exp, 1)}-${fmt(8 - exp, 1)} cats; starters' games ${Lm.rgp} played + ${fmt(Lm.gp - Lm.rgp, 0)} left vs
       ${Lo.rgp} + ${fmt(Lo.gp - Lo.rgp, 0)}; ${LAST ? `box scores through <b>${LAST}</b>` : "no box scores yet"}</small></div>`;
@@ -623,6 +653,16 @@
   }
   function finalizeReal() {                 // score finished weeks from real box scores, once
     let changed = false;
+    if (S.espn) {                          // ESPN's category W-L is the official result for finished weeks
+      (S.schedule || []).forEach((pairs, j) => {
+        const k = j + 1; if (!espnFinal(k)) return;
+        const res = pairs.map(([A, B], i) => { const e = espnCats(k, i) || { wA: 0, wB: 0, t: 0, n: 0 };
+          return { A, B, r: { a: {}, b: {}, wA: e.wA, wB: e.wB, t: e.t, real: true, espn: true, n: e.n } }; });
+        if (JSON.stringify(res) !== JSON.stringify(S.results[k])) { S.results[k] = res; changed = true; }
+      });
+      if (changed) save();
+      return;
+    }
     (S.schedule || []).forEach((pairs, j) => {
       const k = j + 1, w = WK(k);
       if (wkState(w) !== "final") return;
@@ -643,7 +683,7 @@
   }
   function simWeek(k) {
     const wk = WK(k), pairs = S.schedule[k - 1] || [];
-    if (wkState(wk) === "final") return;                  // real results, never simulated
+    if (wkState(wk) === "final" || (S.espn && espnFinal(k))) return;     // real results, never simulated
     const rng = FX.mulberry(S.seed * 1000 + k);
     S.results[k] = pairs.map(([A, B]) => ({ A, B, r: FX.simulate(line(A, wk), line(B, wk), rng) }));
   }
@@ -657,8 +697,10 @@
     const st = standings();
     const mm = pairs.map(([A, B], j) => {
       const LA = line(A, wk), LB = line(B, wk);
-      const m = FX.matchup(LA, LB), r = played ? played[j].r : null;
+      const m = FX.matchup(LA, LB), r0 = played ? played[j].r : null;
+      const r = r0 && r0.espn ? realResult(LA, LB) : r0;          // ESPN final: cells = our box-score cross-check
       const exp = CATS.reduce((s, c) => s + m[c].pA, 0), pw = FX.matchProb(m);
+      const ec = S.espn && !r0 ? espnCats(k, j) : null;
       const d = (c) => (c === "fg" || c === "ft" ? 3 : 1);
       const cell = (c, side) => {
         const v = r ? r[side][c] : m[c][side];
@@ -667,8 +709,9 @@
       };
       const real = (L) => CATS.map((c) => `<td>${fmt(catVal(L.R, c), d(c))}</td>`).join("");
       const live = !r && LA.rgp + LB.rgp > 0;
-      const tag = r ? (r.real ? `final (real) ${r.wA}-${r.wB}-${r.t}` : `simulated ${r.wA}-${r.wB}-${r.t}`)
-        : `${state === "live" ? "LIVE" : "projected"}: P(${esc(S.names[A])} wins) <b>${pct(pw)}</b>; expected ${fmt(exp, 1)}-${fmt(8 - exp, 1)} cats;
+      const tag = r0 && r0.espn ? (r0.n ? `ESPN final <b>${r0.wA}-${r0.wB}-${r0.t}</b>; box-score cross-check ${r.wA}-${r.wB}-${r.t}` : `not scored by ESPN (before the league started)`)
+        : r ? (r.real ? `final (real) ${r.wA}-${r.wB}-${r.t}` : `simulated ${r.wA}-${r.wB}-${r.t}`)
+        : `${ec && ec.n ? `ESPN live <b>${ec.wA}-${ec.wB}-${ec.t}</b>; ` : ""}${state === "live" ? "LIVE" : "projected"}: P(${esc(S.names[A])} wins) <b>${pct(pw)}</b>; expected ${fmt(exp, 1)}-${fmt(8 - exp, 1)} cats;
            starters' games ${LA.rgp}+${fmt(LA.gp - LA.rgp, 0)} vs ${LB.rgp}+${fmt(LB.gp - LB.rgp, 0)}`;
       const lab = (t, x) => `<td class="col-text">${esc(S.names[t])}${x ? ` <small class="muted">${x}</small>` : ""}</td>`;
       return `<h3 class="sub-head">${esc(S.names[A])} vs ${esc(S.names[B])} <span class="muted">${tag}</span></h3>
@@ -768,10 +811,12 @@
     const starters = FX.SLOTS.map((sl, j) => {
       const pid = cur[j];
       const opts = active(t).filter((x) => EL[byPid[x]].includes(j));
+      const bad = pid != null && !EL[byPid[pid]].includes(j);           // e.g. an ESPN slot our eligibility doesn't allow
+      if (bad) opts.unshift(pid);
       const pick = locked ? (pid != null ? pl(pid) : `<span class="muted">(empty)</span>`)
         : `<select class="fx-slot" data-j="${j}"><option value="">(empty)</option>${opts.map((x) => `<option value="${x}" ${x === pid ? "selected" : ""}>${esc(pname(x))} (${esc(posLabel(P[byPid[x]]))})</option>`).join("")}</select>`;
       return `<tr><td><b>${sl}</b></td><td class="col-text">${pick}${locked || pid == null ? "" : `<br><small class="muted">${P[byPid[pid]].t}${injTag(pid)}</small>`}</td>
-        <td class="col-text">${pid != null ? status(pid) : ""}</td>${pid != null ? vcell(pid) : "<td></td>"}<td>${pid != null ? irBtn(pid) : ""}</td></tr>`;
+        <td class="col-text">${pid != null ? status(pid) : ""}${bad ? ` <span class="neg">not eligible at ${sl} (${esc(posLabel(P[byPid[pid]]))})</span>` : ""}</td>${pid != null ? vcell(pid) : "<td></td>"}<td>${pid != null ? irBtn(pid) : ""}</td></tr>`;
     }).join("");
     const inLU = new Set(cur.filter((x) => x != null));
     const bench = active(t).filter((pid) => !inLU.has(pid)).map((pid) =>
@@ -1129,6 +1174,69 @@
     };
     $("#fx-reset").onclick = () => { if (confirm("Delete this league and start over?")) { S = defaults(); recomputeZ(); save(); render(); } };
   }
+
+  /* ------------------------------------------------------------------ ESPN league import (local file only) */
+  const normName = (x) => String(x || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase()
+    .replace(/['’`.]/g, "").replace(/[^a-z]+/g, " ").replace(/\b(jr|sr|ii|iii|iv|v)\b/g, " ").replace(/\s+/g, " ").trim();
+  function importESPN(J) {
+    if (!J || J.source !== "espn" || !Array.isArray(J.teams) || !Array.isArray(J.weeks)) throw new Error("not an ESPN league file from fetch_espn_league.py");
+    const same = !!(S.espn && S.espn.id === J.id);
+    if (!same && (S.rosters || S.picks.length) && !confirm(`Replace your current league with ESPN league "${J.name}"?`)) return;
+    const idx = {}; P.forEach((p, i) => { const k = normName(p.n); (idx[k] = idx[k] || []).push(i); });
+    const last = {}; P.forEach((p, i) => { const k = normName(p.n).split(" ").pop() + "|" + p.t; (last[k] = last[k] || []).push(i); });
+    const tix = {}; J.teams.forEach((tm, t) => (tix[tm.id] = t));
+    const unmatched = [], elig = {}, slotsWanted = [], taken = new Set();
+    const rosters = [], irl = [], lineup = [];
+    J.teams.forEach((tm, t) => {
+      const R = [], IR = [], L = new Array(FX.SLOTS.length).fill(null);
+      (tm.roster || []).forEach((r) => {
+        let c = idx[normName(r.name)] || [];
+        if (c.length > 1) c = c.filter((i) => P[i].t === r.proTeam).concat(c);          // team as tiebreak
+        if (!c.length) c = (last[normName(r.name).split(" ").pop() + "|" + r.proTeam] || []).length === 1 ? last[normName(r.name).split(" ").pop() + "|" + r.proTeam] : [];
+        const i = c.find((x) => !taken.has(P[x].pid));
+        if (i == null) { unmatched.push(`${r.name} (${r.proTeam}, ${tm.name})`); return; }
+        const pid = P[i].pid; taken.add(pid); R.push(pid);
+        if (r.positions) elig[pid] = r.positions;
+        if (r.slot === "IR") IR.push(pid);
+        else if (r.slot && r.slot !== "BE") {
+          const j = FX.SLOTS.findIndex((x, jj) => x === r.slot && L[jj] == null);
+          if (j >= 0) { L[j] = pid; slotsWanted.push([pid, j, tm.name]); }
+        }
+      });
+      rosters.push(R); irl.push(IR); lineup.push(L);
+    });
+    const sl = J.slots || {}, act = FX.SLOTS.length;
+    const reg = J.weeks.filter((w) => !w.playoff), po = J.weeks.filter((w) => w.playoff);
+    const old = same ? S : defaults();
+    // my team: the owner named in the file (fetch_espn_league.py --me <ESPN name>), else the first team
+    const me = String(J.me || "").toLowerCase();
+    const mine = me ? J.teams.findIndex((tm) => (tm.owners || []).some((o) => String(o).toLowerCase() === me)) : 0;
+    S = { ...old, v: 2, phase: "season", mode: "espn", picks: [], log: same ? old.log : [],
+          teams: J.teams.length, names: J.teams.map((tm) => tm.name).concat(old.names.slice(J.teams.length)),
+          my: same ? Math.min(old.my, J.teams.length - 1) : Math.max(0, mine),
+          roster: Object.entries(sl).filter(([k]) => k !== "IR").reduce((s, [, v]) => s + v, 0) || act + 3, ir: sl.IR != null ? sl.IR : 1,
+          playoffTeams: J.playoffTeams || 4, playoffWeeks: po.length, startWeek: 1,
+          rosters, irl, lineup, lu: {}, results: {}, view: same ? old.view : "season",
+          schedule: reg.map((w) => (w.matchups || []).map((m) => [tix[m.home], tix[m.away]]).filter((x) => x[0] != null && x[1] != null)),
+          espn: { id: J.id, me: J.me || null, name: J.name, fetched: J.fetched, season: J.season, currentWeek: J.currentWeek,
+                  weeks: reg.concat(po).map((w) => ({ week: w.week, start: w.start, end: w.end, playoff: !!w.playoff, matchups: w.matchups || [] })),
+                  teamIds: J.teams.map((tm) => tm.id), owners: J.teams.map((tm) => tm.owners || []), records: J.teams.map((tm) => tm.record || null),
+                  unmatched, illegal: [], elig, matched: taken.size } };
+    recomputeZ();                          // league size, and EL with ESPN positions
+    S.espn.illegal = slotsWanted.filter(([pid, j]) => !EL[byPid[pid]].includes(j)).map(([pid, j, tn]) => `${pname(pid)} at ${FX.SLOTS[j]} (${tn})`);
+    // your current ESPN lineup is "set by you" from today through the fetch date
+    const asOf = String(J.fetched).slice(0, 10);
+    S.lu[S.my] = {}; DATES.filter((d) => d >= TODAY && d <= (asOf > TODAY ? asOf : TODAY)).forEach((d) => (S.lu[S.my][d] = lineup[S.my].slice()));
+    fresh(); ensureLineups();
+    S.week = curWeekK(); tcache = null;
+    finalizeReal(); save(); render();
+  }
+  document.addEventListener("change", (e) => {
+    const el = e.target.closest && e.target.closest(".fx-espn-file"); if (!el || !el.files || !el.files[0]) return;
+    const fr = new FileReader();
+    fr.onload = () => { try { importESPN(JSON.parse(fr.result)); } catch (err) { alert("Could not import that ESPN league: " + err.message); } };
+    fr.readAsText(el.files[0]);
+  });
 
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-fx-view]"); if (!b) return;
