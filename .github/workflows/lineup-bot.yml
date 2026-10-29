@@ -1,0 +1,52 @@
+name: Fantasy lineup bot
+
+# Sets the best legal ESPN lineup for today (full_model/rapm/fantasy_bot/lineup_bot.py).
+# DRY RUN unless the repo variable LINEUP_BOT_LIVE is "1".
+#
+# Setup (GitHub -> Settings -> Secrets and variables -> Actions):
+#   secrets:   ESPN_S2, ESPN_SWID          your ESPN login cookies (never commit them)
+#   variables: ESPN_LEAGUE_ID, ESPN_TEAM_ID, LINEUP_BOT_LIVE (1 = submit lineups)
+# Note: Actions logs are public in a public repo -- the bot logs player names and slots
+# only (no cookies; secrets are masked).
+
+on:
+  schedule:
+    - cron: "0 15 * * *"     # morning: ~11am EDT / 10am EST (before weekend matinees)
+    - cron: "30 22 * * *"    # before the 7pm ET slate (6:30pm EDT / 5:30pm EST)
+    - cron: "30 1 * * *"     # before the 10pm ET slate (9:30pm EDT / 8:30pm EST)
+  workflow_dispatch:
+    inputs:
+      live:
+        description: "Submit the lineup (otherwise dry run, regardless of LINEUP_BOT_LIVE)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lineup-bot
+  cancel-in-progress: false
+
+jobs:
+  lineup:
+    runs-on: ubuntu-latest
+    if: ${{ vars.ESPN_LEAGUE_ID != '' && vars.ESPN_TEAM_ID != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            full_model/rapm/fantasy_bot
+            full_model/rapm/dashboard/data
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Set lineup
+        working-directory: full_model/rapm
+        env:
+          ESPN_S2: ${{ secrets.ESPN_S2 }}
+          ESPN_SWID: ${{ secrets.ESPN_SWID }}
+          ESPN_LEAGUE_ID: ${{ vars.ESPN_LEAGUE_ID }}
+          ESPN_TEAM_ID: ${{ vars.ESPN_TEAM_ID }}
+          LINEUP_BOT_LIVE: ${{ ((github.event_name == 'schedule' && vars.LINEUP_BOT_LIVE == '1') || (github.event_name == 'workflow_dispatch' && inputs.live)) && '1' || '0' }}
+        run: python fantasy_bot/lineup_bot.py
