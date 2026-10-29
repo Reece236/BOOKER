@@ -1716,6 +1716,15 @@ def main():
     } for r in fm.itertuples()]
 
     preseason = load_preseason()
+    # in-season playoff / title odds, re-simulated daily from the real standings (forecast/live_odds.py)
+    live_odds = None
+    lo = CACHE / "live_odds_2027.csv"
+    if lo.exists():
+        L = pd.read_csv(lo)
+        live_odds = {"date": str(L.date.iloc[0]), "rows": [
+            {"team": r.team, "w": int(r.w), "l": int(r.l), "projWins": float(r.proj_wins), "p10": int(r.p10),
+             "p90": int(r.p90), "pPlayoff": float(r.p_playoff), "pTop6": float(r.p_top6), "pChamp": float(r.p_champ),
+             "net": float(r.net_now)} for r in L.itertuples()]}
     timeline = load_timeline()
     game_metrics = load_game_metrics()
     calibration = load_calibration()
@@ -1738,6 +1747,7 @@ def main():
         "teamNames": TEAM_NAME,
         "baselines": {"predict41": 11.99, "oldBox": 9.01},
         "preseason": preseason,
+        "liveOdds": live_odds,
         "timeline": timeline,
         "gameMetrics": game_metrics,
         "calibration": calibration,

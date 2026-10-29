@@ -615,9 +615,9 @@ tr.me td{background:rgba(31,92,67,.08)}
 @media (max-width:760px){.ab-tag{display:none}}
 
 /* live standings (record so far + projected wins vs preseason) */
-.st-head.st-live,.st-row.st-live{grid-template-columns:26px 1fr 34px 34px 52px 56px 52px}
-@media (max-width:640px){ .st-head.st-live,.st-row.st-live{grid-template-columns:22px minmax(0,1fr) 28px 28px 44px 48px}
-  .st-head.st-live span:nth-child(6){display:block}
+.st-head.st-live,.st-row.st-live{grid-template-columns:26px 1fr 34px 34px 52px 56px 52px 50px 56px}
+@media (max-width:640px){ .st-head.st-live,.st-row.st-live{grid-template-columns:20px minmax(0,1fr) 22px 22px 38px 38px 38px 42px; gap:3px}
+  .st-head.st-live span:nth-child(6),.st-head.st-live span:nth-child(8),.st-head.st-live span:nth-child(9){display:block}
   .st-head.st-live span:nth-child(7),.st-row.st-live .netcol{display:none} }
 
 /* draft page */

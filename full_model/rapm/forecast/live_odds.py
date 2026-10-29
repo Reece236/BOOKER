@@ -1,0 +1,176 @@
+"""In-season playoff / title odds, re-simulated daily from the real standings.
+
+The preseason sim (forecast.preseason) fixes playoff and title odds before opening night.
+During the season this module re-runs the same machinery from today:
+
+  * banked: every team's real wins/losses so far (cache/games_{s}.csv),
+  * remaining schedule: the real unplayed games,
+  * team strength now = preseason net (calibrated, tail-shrunk) + DELTA_W x the in-season
+    filter's move since opening night (cache/seq_team_daily_{s}.csv, strict pre-game nets).
+    The filter runs on its own, wider scale; anchoring its CHANGE on the preseason number
+    keeps one calibrated scale (same convention as the site's "so far" table),
+  * per-team correlated net shock = the preseason net sd x sqrt(share of season left)^SD_POW
+    (less left to play -> less room for the true strength to differ),
+  * playoffs: preseason.playoff_odds (top 8 in conference) and preseason.title_odds
+    (bracket + best-of-7 series with the validated SERIES_SD and top-7 rotation blend).
+
+DELTA_W / SD_POW are chosen by `--backtest` (2019-2026 at 25/50/75% of the season:
+Brier of P(top 8) and RMSE of final wins vs the real outcomes).
+
+Output cache/live_odds_{s}.csv: season, date, team, w, l, proj_wins, p10, p90, p_playoff,
+p_top6, p_champ, pre_p_playoff, pre_p_champ, net_now
+Run:  python -m forecast.live_odds [season]      |   python -m forecast.live_odds --backtest
+"""
+from __future__ import annotations
+
+import sys
+
+import numpy as np
+import pandas as pd
+from scipy.stats import norm
+
+from . import player_impacts as pi
+from . import preseason as ps
+
+CACHE = pi.CACHE
+# Backtest 2019-26 at 25/50/75% of the season (`--backtest`, pooled):
+#   ignore the in-season move (dw 0): Brier P(top 8) .0997, final-wins RMSE 5.25
+#   dw .78 (= the preseason tail shrink): Brier .0882-.0889 (best), RMSE 4.54-4.55
+#   dw 1.0: Brier .0894-.0897, RMSE 4.49
+#   80%-band coverage: sp 0 -> .83, sp 1 -> .77 (dw .78); sp .5 sits between, ~.80 target
+DELTA_W = 0.78
+SD_POW = 0.5
+N_SIMS = 4000
+BINOM_VAR = 82 * 0.235        # mean per-season win variance from game coin flips alone
+
+
+def _inputs(season):
+    g = pd.read_csv(CACHE / f"games_{season}.csv")
+    g = g[g.SEASON_TYPE.fillna("Regular Season") == "Regular Season"] if "SEASON_TYPE" in g else g
+    pre = pd.read_csv(CACHE / f"preseason_{season}.csv").set_index("team")
+    daily = pd.read_csv(CACHE / f"seq_team_daily_{season}.csv")
+    return g, pre, daily
+
+
+def _pre_net_sd(pre):
+    """Per-team preseason net sd backed out of the preseason sim's win sd:
+    sim_sd^2 = binomial var + (k * net_sd)^2, k = wins per net point (from proj_wins ~ pred_net)."""
+    k = float(np.polyfit(pre.pred_net, pre.proj_wins, 1)[0]) if len(pre) > 5 else 2.7
+    v = (pre.sim_sd ** 2 - BINOM_VAR).clip(lower=1.0)
+    return (np.sqrt(v) / k).to_dict()
+
+
+def simulate_from(season, cutoff, delta_w=DELTA_W, sd_pow=SD_POW, n_sims=N_SIMS, seed=7):
+    """Odds as of the morning of `cutoff` (games ON the cutoff date are still to play)."""
+    g, pre, daily = _inputs(season)
+    played = g[(g.DATE < cutoff) & g.HOME_WIN.notna()]
+    left = g[~g.index.isin(played.index)]
+    teams = sorted(pre.index)
+    idx = {t: i for i, t in enumerate(teams)}
+    wins0 = np.zeros(len(teams), dtype=np.int32); loss0 = np.zeros(len(teams), dtype=np.int32)
+    for h, a, hw in zip(played.HOME, played.AWAY, played.HOME_WIN):
+        if h in idx and a in idx:
+            wins0[idx[h] if hw else idx[a]] += 1; loss0[idx[a] if hw else idx[h]] += 1
+    d = daily[daily.date <= cutoff]
+    first = daily[daily.date == daily.date.min()].set_index("team").net
+    now = d[d.date == d.date.max()].set_index("team").net if len(d) else first
+    net = np.array([pre.pred_net[t] + delta_w * (now.get(t, first.get(t, 0.0)) - first.get(t, 0.0)) for t in teams])
+    frac_left = len(left) / max(1, len(g))
+    sdmap = _pre_net_sd(pre)
+    nsd = np.array([sdmap.get(t, 2.8) for t in teams]) * frac_left ** (0.5 * sd_pow)
+    rng = np.random.default_rng(seed)
+    net_s = net[None, :] + rng.standard_normal((n_sims, len(teams))) * nsd[None, :]
+    sched = left[left.HOME.isin(idx) & left.AWAY.isin(idx)]
+    h = sched.HOME.map(idx).to_numpy(); a = sched.AWAY.map(idx).to_numpy()
+    wins = np.tile(wins0, (n_sims, 1))
+    if len(h):
+        p_home = norm.cdf((net_s[:, h] - net_s[:, a] + pi.HOME_COURT_ADV) / pi.GAME_MARGIN_SD)
+        hw = rng.random((n_sims, len(h))) < p_home
+        for j in range(len(h)):
+            wins[hw[:, j], h[j]] += 1
+            wins[~hw[:, j], a[j]] += 1
+    p_po = ps.playoff_odds(teams, wins)
+    conf = np.array([pi.CONFERENCE.get(t, "E") for t in teams])
+    p6 = np.zeros(len(teams))
+    for c in ("E", "W"):
+        cols = np.where(conf == c)[0]
+        order = np.argsort(-wins[:, cols], axis=1)
+        top = np.zeros((n_sims, len(cols)), dtype=bool)
+        top[np.arange(n_sims)[:, None], order[:, :6]] = True
+        p6[cols] = top.mean(axis=0)
+    p_ch = ps.title_odds(teams, wins, net_s, top7=ps.top7_adjust(season))
+    gp = wins0 + loss0
+    # total wins = banked + simulated remaining (losses implied by games played)
+    return pd.DataFrame({"season": season, "date": cutoff, "team": teams, "w": wins0, "l": loss0,
+                         "proj_wins": wins.mean(axis=0).round(1),
+                         "p10": np.percentile(wins, 10, axis=0).astype(int),
+                         "p90": np.percentile(wins, 90, axis=0).astype(int),
+                         "p_playoff": p_po.round(3), "p_top6": p6.round(3), "p_champ": p_ch.round(4),
+                         "pre_p_playoff": [float(pre.p_playoff[t]) for t in teams],
+                         "pre_p_champ": [float(pre.p_champ[t]) for t in teams],
+                         "net_now": net.round(2), "gp": gp})
+
+
+def _actual_top8(g):
+    w = {}
+    for h, a, hw in zip(g.HOME, g.AWAY, g.HOME_WIN):
+        if hw == hw:
+            w[h if hw else a] = w.get(h if hw else a, 0) + 1
+            w.setdefault(a if hw else h, w.get(a if hw else h, 0))
+    made = {}
+    for c in ("E", "W"):
+        ts = sorted([t for t in w if pi.CONFERENCE.get(t, "E") == c], key=lambda t: -w[t])
+        for i, t in enumerate(ts):
+            made[t] = int(i < 8)
+    return w, made
+
+
+def backtest(seasons=range(2019, 2027), fracs=(0.25, 0.5, 0.75)):
+    grid = [(dw, sp) for dw in (0.0, 0.5, 0.78, 1.0) for sp in (0.0, 1.0, 2.0)]
+    res = []
+    for s in seasons:
+        try:
+            g, pre, daily = _inputs(s)
+        except FileNotFoundError:
+            continue
+        w_final, made = _actual_top8(g)
+        dates = sorted(g.DATE.unique())
+        for f in fracs:
+            cut = dates[int(f * len(dates))]
+            for dw, sp in grid:
+                o = simulate_from(s, cut, delta_w=dw, sd_pow=sp, n_sims=1500)
+                o = o[o.team.isin(made)]
+                y = o.team.map(made).values
+                res.append({"season": s, "frac": f, "dw": dw, "sp": sp,
+                            "brier": float(np.mean((o.p_playoff.values - y) ** 2)),
+                            "logloss": float(-np.mean(y * np.log(o.p_playoff.clip(.005, .995)) +
+                                                      (1 - y) * np.log(1 - o.p_playoff.clip(.005, .995)))),
+                            "rmse": float(np.sqrt(np.mean((o.proj_wins.values - o.team.map(w_final).values) ** 2))),
+                            "cov80": float(np.mean((o.p10.values <= o.team.map(w_final).values) &
+                                                   (o.team.map(w_final).values <= o.p90.values)))})
+        print(f"  {s} done", flush=True)
+    R = pd.DataFrame(res)
+    T = R.groupby(["dw", "sp"])[["brier", "logloss", "rmse", "cov80"]].mean().round(4)
+    print(T.to_string())
+    print(R.groupby(["frac", "dw", "sp"])[["brier", "rmse", "cov80"]].mean().round(4)
+          .loc[(slice(None), [0.0, 1.0], [0.0, 1.0]), :].to_string())
+    R.to_csv(CACHE / "live_odds_backtest.csv", index=False)
+    return R
+
+
+def main():
+    if "--backtest" in sys.argv:
+        backtest(); return
+    season = int(next((a for a in sys.argv[1:] if a.isdigit()), 2027))
+    g, _, _ = _inputs(season)
+    today = g[g.HOME_WIN.isna()].DATE.min() if g.HOME_WIN.isna().any() else g.DATE.max()
+    o = simulate_from(season, today)
+    out = CACHE / f"live_odds_{season}.csv"
+    o.to_csv(out, index=False)
+    top = o.sort_values("p_champ", ascending=False).head(5)
+    print(f"live odds {season} as of {today} ({int(o.gp.sum() / 2)} games played): title "
+          + ", ".join(f"{t} {p:.1%}" for t, p in zip(top.team, top.p_champ)) + f" -> {out}")
+
+
+if __name__ == "__main__":
+    main()

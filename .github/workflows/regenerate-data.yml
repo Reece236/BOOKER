@@ -131,6 +131,7 @@ jobs:
           python -m forecast.game_odds --live 2027
           python -m forecast.game_ratings
           python -m forecast.inseason
+          python -m forecast.live_odds 2027      # daily playoff / title odds from the real standings
           python -m forecast.fantasy_proj
           # next-7-day prop projections (Explore page); non-fatal so one bad day keeps the refresh
           python -m forecast.props || echo "::warning::forecast.props failed; keeping the cached props"

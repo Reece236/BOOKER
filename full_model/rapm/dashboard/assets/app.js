@@ -2775,34 +2775,48 @@
       const u = (t, won) => { const a = rec[t] = rec[t] || { w: 0, l: 0 }; a.w += won; a.l += 1 - won; };
       u(g.home, g.hPts > g.aPts ? 1 : 0); u(g.away, g.aPts > g.hPts ? 1 : 0);
     });
+    // daily re-simulation (forecast/live_odds.py): real record + remaining schedule
+    const LO = D.liveOdds && Object.fromEntries((D.liveOdds.rows || []).map((x) => [x.team, x]));
     return (D.preseason || []).filter((p) => p.season === S).map((p) => {
       const pre = p.projWins != null ? p.projWins : p.simMean;
       const a = t0[p.team], b = t1[p.team];
       const d = a && b ? b.projFinal - a.projFinal : 0;
       const r = rec[p.team] || { w: 0, l: 0 };
       const dn = a && b && a.predNet != null && b.predNet != null ? b.predNet - a.predNet : 0;
-      return { team: p.team, w: r.w, l: r.l, pre, now: pre + d, d, net: p.predNet + dn };
+      const o = LO && LO[p.team];
+      if (o) return { team: p.team, w: r.w, l: r.l, pre, now: o.projWins, d: o.projWins - pre, net: o.net,
+                      po: o.pPlayoff, poPre: p.pPlayoff, ch: o.pChamp, chPre: p.pChamp };
+      return { team: p.team, w: r.w, l: r.l, pre, now: pre + d, d, net: p.predNet + dn,
+               po: p.pPlayoff, poPre: p.pPlayoff, ch: p.pChamp, chPre: p.pChamp };
     });
   }
   function renderStandingsLive() {
     const rows = standLive();
+    const pct = (v, d = 0) => v == null ? "\u2013" : (v >= 0.995 && d === 0 ? ">99%" : (100 * v).toFixed(d) + "%");
     const conf = (filter) => {
       const rs = rows.filter((r) => filter(r.team)).sort((a, b) => b.now - a.now);
       return `<div class="stand"><div class="st-head st-live"><span>#</span><span>Team</span><span>W</span><span>L</span>` +
         `<span title="projected wins now">PROJ</span><span title="change in projected wins since the preseason projection">\u0394 PRE</span>` +
-        `<span class="netcol" title="current model net rating">NET</span></div>` +
+        `<span class="netcol" title="current model net rating">NET</span><span title="chance to finish top 8 in the conference">PO%</span>` +
+        `<span title="chance to win the title">TITLE</span></div>` +
         rs.map((r, i) => `<div class="st-row st-live ${i < 6 ? "q-play" : i < 10 ? "q-pin" : ""}" data-t="${r.team}">
           <span class="pos-n">${i + 1}</span>
           <span class="tnm">${tmono(r.team)} ${teamName(r.team)}</span>
           <span>${r.w}</span><span>${r.l}</span>
           <span title="preseason ${r.pre.toFixed(1)}"><b>${r.now.toFixed(1)}</b></span>
           <span class="${r.d >= 0.05 ? "pos" : r.d <= -0.05 ? "neg" : ""}">${signed(r.d, 1)}</span>
-          <span class="netcol">${signed(r.net, 1)}</span></div>`).join("") + `</div>`;
+          <span class="netcol">${signed(r.net, 1)}</span>
+          <span title="preseason ${pct(r.poPre)}">${pct(r.po)}</span>
+          <span title="preseason ${pct(r.chPre, 1)}">${pct(r.ch, 1)}</span></div>`).join("") + `</div>`;
     };
     $("#fm-standings").innerHTML =
       `<div class="section-rule">Western Conference</div>` + conf((t) => !CONF_E.has(t)) +
       `<div class="section-rule">Eastern Conference</div>` + conf((t) => CONF_E.has(t)) +
-      `<p class="result-note">W-L = real record so far. PROJ = projected final wins now: the preseason projection plus how far the in-season model has moved since opening night. \u0394 PRE = that change. Sorted by projected wins; see \u201cpreseason\u201d for playoff and title odds.</p>`;
+      (D.liveOdds
+        ? `<p class="result-note">Re-simulated daily (as of ${D.liveOdds.date}): each team's real record plus 4,000 simulations of the remaining schedule, ` +
+          `with team strength = preseason projection + what the in-season model has learned since opening night. PROJ = average final wins, ` +
+          `\u0394 PRE = change vs the preseason projection, PO% = top 8 in the conference, TITLE = championship odds. Hover a cell for the preseason value.</p>`
+        : `<p class="result-note">W-L = real record so far. PROJ = projected final wins now: the preseason projection plus how far the in-season model has moved since opening night. \u0394 PRE = that change. Sorted by projected wins; see \u201cpreseason\u201d for playoff and title odds.</p>`);
   }
   function renderStandings() {
     const hasLive = !!standLive();
