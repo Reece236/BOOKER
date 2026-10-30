@@ -3338,7 +3338,7 @@
     if (note) note.textContent = `${fmt(pre, 1)} preseason → ${fmt(end, 1)} now (${signed(end - pre, 1)}). ` +
       (real ? "Each point is that morning's daily re-simulation (record so far + simulated rest of season); hover for the 10–90% range and playoff / title odds that day. "
             : "The path is the in-season model's day-to-day move, aligned to end at today's daily re-simulation (record so far + simulated rest of season); ") +
-      `the shaded band is the preseason 10–90% range, the ticks on the last day today's.`;
+      (real ? "The" : "the") + ` shaded band is the preseason 10–90% range, the ticks on the last day today's.`;
   }
   function tsSchedule(o, X) {
     const n = X.n, R = X.R;
