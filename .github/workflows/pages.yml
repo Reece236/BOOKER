@@ -15,10 +15,11 @@ permissions:
   pages: write
   id-token: write
 
-# one deploy at a time; let a newer push supersede an in-flight one
+# one deploy at a time. Don't cancel an in-flight deploy (each one publishes the latest
+# main anyway, and a cancelled run emails a failure notice): a newer run waits its turn.
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   deploy:
