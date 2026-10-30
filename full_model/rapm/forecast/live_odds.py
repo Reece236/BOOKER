@@ -158,6 +158,43 @@ def backtest(seasons=range(2019, 2027), fracs=(0.25, 0.5, 0.75)):
     return R
 
 
+HIST_COLS = ["date", "team", "proj_wins", "p10", "p90", "p_playoff", "p_champ"]
+
+
+def _prior_history(season):
+    """Yesterday's history from the PUBLISHED site data (dashboard/data/data.js): CI runs
+    keep no files between days, but each run checks out the data.js the last run wrote."""
+    import json
+    dj = CACHE.parent / "dashboard" / "data" / "data.js"
+    try:
+        t = dj.read_text()
+        H = json.loads(t[t.index("{"): t.rindex("}") + 1]).get("liveOddsHistory") or {}
+    except Exception:
+        return pd.DataFrame(columns=HIST_COLS)
+    if H.get("season") != season:
+        return pd.DataFrame(columns=HIST_COLS)
+    rows = [{"date": d, "team": tm, "proj_wins": v[0], "p10": v[1], "p90": v[2], "p_playoff": v[3], "p_champ": v[4]}
+            for tm, vals in H.get("teams", {}).items() for d, v in zip(H.get("dates", []), vals) if v]
+    return pd.DataFrame(rows, columns=HIST_COLS)
+
+
+def history(season, today, today_df):
+    """Daily odds history -> cache/live_odds_history_{s}.csv. Carries the published history
+    forward and adds today; the first time, backfills every game day so far (fewer sims)."""
+    prev = _prior_history(season)
+    g, _, _ = _inputs(season)
+    if prev.empty:
+        days = sorted(d for d in g[g.HOME_WIN.notna()].DATE.unique() if d < today)
+        frames = []
+        for d in days:
+            frames.append(simulate_from(season, d, n_sims=1500)[HIST_COLS])
+        prev = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=HIST_COLS)
+        print(f"  live odds history: backfilled {len(days)} days")
+    H = pd.concat([prev[prev.date != today], today_df[HIST_COLS]], ignore_index=True).sort_values(["date", "team"])
+    H.to_csv(CACHE / f"live_odds_history_{season}.csv", index=False)
+    return H
+
+
 def main():
     if "--backtest" in sys.argv:
         backtest(); return
@@ -167,6 +204,8 @@ def main():
     o = simulate_from(season, today)
     out = CACHE / f"live_odds_{season}.csv"
     o.to_csv(out, index=False)
+    H = history(season, today, o)
+    print(f"  live odds history: {H.date.nunique()} days")
     top = o.sort_values("p_champ", ascending=False).head(5)
     print(f"live odds {season} as of {today} ({int(o.gp.sum() / 2)} games played): title "
           + ", ".join(f"{t} {p:.1%}" for t, p in zip(top.team, top.p_champ)) + f" -> {out}")

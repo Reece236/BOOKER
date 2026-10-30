@@ -1735,6 +1735,21 @@ def main():
             {"team": r.team, "w": int(r.w), "l": int(r.l), "projWins": float(r.proj_wins), "p10": int(r.p10),
              "p90": int(r.p90), "pPlayoff": float(r.p_playoff), "pTop6": float(r.p_top6), "pChamp": float(r.p_champ),
              "net": float(r.net_now)} for r in L.itertuples()]}
+    # daily history (forecast/live_odds.py carries it forward from the published data.js)
+    live_hist = None
+    hp = CACHE / "live_odds_history_2027.csv"
+    if hp.exists():
+        Hh = pd.read_csv(hp)
+        dates = sorted(Hh.date.unique())
+        di = {d: i for i, d in enumerate(dates)}
+        teams = {}
+        for tm, gg in Hh.groupby("team"):
+            arr = [None] * len(dates)
+            for r in gg.itertuples():
+                arr[di[r.date]] = [round(float(r.proj_wins), 1), int(r.p10), int(r.p90),
+                                   round(float(r.p_playoff), 3), round(float(r.p_champ), 4)]
+            teams[tm] = arr
+        live_hist = {"season": 2027, "dates": dates, "cols": ["projWins", "p10", "p90", "pPlayoff", "pChamp"], "teams": teams}
     timeline = load_timeline()
     game_metrics = load_game_metrics()
     calibration = load_calibration()
@@ -1758,6 +1773,7 @@ def main():
         "baselines": {"predict41": 11.99, "oldBox": 9.01},
         "preseason": preseason,
         "liveOdds": live_odds,
+        "liveOddsHistory": live_hist,
         "timeline": timeline,
         "gameMetrics": game_metrics,
         "calibration": calibration,

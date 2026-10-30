@@ -3291,11 +3291,22 @@
     // the path ends at today's re-simulated number (the headline).
     const end = lo ? lo.projWins : (tl.length ? pre + tl[tl.length - 1].projFinal - tl[0].projFinal : pre);
     const lastTl = tl.length ? tl[tl.length - 1].projFinal : 0;
-    const labels = ["Preseason"].concat(tl.map((z) => dShort(z.date)));
-    const path = [pre].concat(tl.map((z) => end - (lastTl - z.projFinal)));
+    let labels = ["Preseason"].concat(tl.map((z) => dShort(z.date)));
+    let path = [pre].concat(tl.map((z) => end - (lastTl - z.projFinal)));
     if (lo && (!tl.length || tl[tl.length - 1].date !== lo.date)) { labels.push(dShort(lo.date)); path.push(lo.projWins); }
-    const wins = [0].concat(tl.map((z) => z.wtd));
+    let wins = [0].concat(tl.map((z) => z.wtd));
     if (labels.length > wins.length) wins.push(o.w);
+    // the REAL daily re-simulation path when its history exists (forecast/live_odds.py)
+    const HH = D.liveOddsHistory, hv = HH && HH.season === X.S && HH.teams && HH.teams[o.team];
+    let real = null;
+    if (hv && hv.filter(Boolean).length >= 2) {
+      const idx = HH.dates.map((d, i) => i).filter((i) => hv[i]);
+      labels = ["Preseason"].concat(idx.map((i) => dShort(HH.dates[i])));
+      path = [pre].concat(idx.map((i) => hv[i][0]));
+      real = [null].concat(idx.map((i) => hv[i]));
+      const byDate = {}; tl.forEach((z) => { byDate[z.date] = z.wtd; });
+      wins = [0].concat(idx.map((i) => byDate[HH.dates[i]] != null ? byDate[HH.dates[i]] : null));
+    }
     const N = labels.length;
     const flat = (v) => labels.map(() => v);
     const band = (v) => labels.map((_, i) => i === N - 1 && lo ? v : null);
@@ -3312,8 +3323,12 @@
         plugins: { legend: { position: "bottom", labels: { boxWidth: 10, filter: (it) => !/p90|p10/.test(it.text) } },
           tooltip: { callbacks: { label: (c) => {
             const L = c.dataset.label;
-            if (L === "Projected final wins") return `Projected final wins: ${(+c.raw).toFixed(1)} (${wins[c.dataIndex]} wins so far)`
-              + (c.dataIndex === N - 1 && lo ? `, 10\u201390% ${lo.p10}\u2013${lo.p90}` : "");
+            if (L === "Projected final wins") {
+              const h = real && real[c.dataIndex];
+              if (h) return `Projected final wins: ${h[0].toFixed(1)} (10\u201390% ${h[1]}\u2013${h[2]}) \u00b7 playoffs ${Math.round(100 * h[3])}% \u00b7 title ${(100 * h[4]).toFixed(1)}%`;
+              return `Projected final wins: ${(+c.raw).toFixed(1)}${wins[c.dataIndex] != null ? ` (${wins[c.dataIndex]} wins so far)` : ""}`
+                + (c.dataIndex === N - 1 && lo ? `, 10\u201390% ${lo.p10}\u2013${lo.p90}` : "");
+            }
             if (L === "Preseason projection") return `Preseason: ${(+c.raw).toFixed(1)}${p10 != null ? ` (10\u201390% ${p10}\u2013${p90})` : ""}`;
             return null;
           } } } },
@@ -3321,7 +3336,8 @@
                   x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } } } },
     });
     if (note) note.textContent = `${fmt(pre, 1)} preseason → ${fmt(end, 1)} now (${signed(end - pre, 1)}). ` +
-      `The path is the in-season model's day-to-day move, aligned to end at today's daily re-simulation (record so far + simulated rest of season); ` +
+      (real ? "Each point is that morning's daily re-simulation (record so far + simulated rest of season); hover for the 10–90% range and playoff / title odds that day. "
+            : "The path is the in-season model's day-to-day move, aligned to end at today's daily re-simulation (record so far + simulated rest of season); ") +
       `the shaded band is the preseason 10–90% range, the ticks on the last day today's.`;
   }
   function tsSchedule(o, X) {
