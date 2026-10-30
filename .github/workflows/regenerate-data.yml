@@ -31,11 +31,12 @@ name: Regenerate dashboard data.js
 
 on:
   # daily in-season refresh after the last West Coast games: real results + box scores from
-  # ESPN -> sequential filter -> game probs -> fantasy -> data.js. One UTC cron (3am EDT /
-  # 2am EST). GitHub often starts scheduled runs hours late, so there is no exact-hour gate
-  # (an earlier "must be 2am in New York" check skipped every delayed run).
+  # ESPN -> sequential filter -> game probs -> fantasy -> data.js. GitHub queues top-of-the-
+  # hour crons hours late (07:00 UTC runs started ~14:00), so fire at off-peak minutes, with
+  # a backup run; a second run the same morning is harmless (it just rebuilds).
   schedule:
-    - cron: "0 7 * * *"
+    - cron: "23 7 * * *"     # ~3:23am EDT / 2:23am EST
+    - cron: "47 9 * * *"     # backup ~5:47am EDT / 4:47am EST
   workflow_dispatch:
     inputs:
       live_update:

@@ -10,10 +10,14 @@ name: Fantasy lineup bot
 # only (no cookies; secrets are masked).
 
 on:
+  # Off-peak minutes (GitHub delays top-of-the-hour crons by hours) and extra checks; every
+  # run is idempotent (no moves if the lineup is already right) and skips locked players.
   schedule:
-    - cron: "0 15 * * *"     # morning: ~11am EDT / 10am EST (before weekend matinees)
-    - cron: "30 22 * * *"    # before the 7pm ET slate (6:30pm EDT / 5:30pm EST)
-    - cron: "30 1 * * *"     # before the 10pm ET slate (9:30pm EDT / 8:30pm EST)
+    - cron: "13 14 * * *"    # morning: ~10am EDT / 9am EST (before weekend matinees)
+    - cron: "7 21 * * *"     # ~5pm EDT / 4pm EST
+    - cron: "41 22 * * *"    # ~6:40pm EDT / 5:40pm EST, before the 7pm ET slate
+    - cron: "23 0 * * *"     # ~8:20pm EDT / 7:20pm EST
+    - cron: "11 1 * * *"     # ~9:10pm EDT / 8:10pm EST, before the 10pm ET slate
   workflow_dispatch:
     inputs:
       live:
