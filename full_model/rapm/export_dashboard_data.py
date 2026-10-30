@@ -191,9 +191,18 @@ def load_pred_bracket():
     if d.actual_wins.notna().any():
         return None                               # season already played
     adj = ps.top7_adjust(season) if hasattr(ps, "top7_adjust") else {}
-    nets = {r.team: r.pred_net + ps.PLAYOFF_TOP7_W * adj.get(r.team, 0.0)
-            for r in d.itertuples()}
+    base_net = dict(zip(d.team, d.pred_net))
     wins = dict(zip(d.team, d.proj_wins))
+    p_champ = dict(zip(d.team, d.p_champ))
+    # in season: seed and price series from the DAILY re-simulation (forecast/live_odds.py)
+    # -- the same projected wins / team strength / title odds the Table shows
+    live_p = CACHE / f"live_odds_{season}.csv"
+    if live_p.exists():
+        L = pd.read_csv(live_p)
+        wins.update(dict(zip(L.team, L.proj_wins)))
+        base_net.update(dict(zip(L.team, L.net_now)))
+        p_champ.update(dict(zip(L.team, L.p_champ)))
+    nets = {t: base_net[t] + ps.PLAYOFF_TOP7_W * adj.get(t, 0.0) for t in base_net}
     x, w = np.polynomial.hermite_e.hermegauss(21)
     def p_series(hi, lo):
         gap = nets[hi] - nets[lo] + ps.SERIES_HCA
@@ -225,9 +234,10 @@ def load_pred_bracket():
         p = p_series(hi, lo)
         rounds.append({"r": 4, "conf": "F", "hi": hi, "lo": lo, "p": round(p, 3)})
         champ = hi if p >= 0.5 else lo
-        pch = d[d.team == champ].p_champ
+        pch = p_champ.get(champ)
         return {"season": season, "rounds": rounds, "champ": champ,
-                "pChamp": (round(float(pch.iloc[0]), 3) if len(pch) else None)}
+                "pChamp": (round(float(pch), 3) if pch is not None else None),
+                "asOf": (str(L.date.iloc[0]) if live_p.exists() else None)}
     return None
 
 

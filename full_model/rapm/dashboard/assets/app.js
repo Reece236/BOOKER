@@ -2969,8 +2969,9 @@
       colHtml("East · " + R_NAMES[1], col(2, "E")) +
       colHtml("East · " + R_NAMES[0], col(1, "E")) +
       `</div></div>
-      <p class="result-note">Predicted bracket: conferences seeded by projected wins (live rosters), each series
-      priced by the validated playoff engine — shrunk preseason nets + top-7 rotation blend + home court,
+      <p class="result-note">Predicted bracket${pred.asOf ? ` (updated daily, as of ${pred.asOf})` : ""}: conferences seeded by the same projected
+      wins as the Table${pred.asOf ? " (real record so far + simulated rest of season)" : ""}, each series
+      priced by the validated playoff engine — ${pred.asOf ? "current team strength" : "shrunk preseason nets"} + top-7 rotation blend + home court,
       integrated over per-series matchup variance. The favorite advances at each step; percentages are that
       series' win probability, so deep-run odds compound smaller than any single matchup looks.</p>`;
   }
