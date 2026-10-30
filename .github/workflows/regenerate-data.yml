@@ -163,7 +163,8 @@ jobs:
             exit 0
           fi
           git commit -m "Regenerate data.js (Actions)"
-          git push origin HEAD:main
+          # main can move while the ~35-min rebuild runs (code pushes): rebase and retry
+          for i in 1 2 3; do git push origin HEAD:main && break; git pull --rebase origin main; [ "$i" = 3 ] && exit 1; done
           echo "pushed=1" >> "$GITHUB_OUTPUT"
 
       # A push made with GITHUB_TOKEN does NOT trigger other workflows (GitHub's
