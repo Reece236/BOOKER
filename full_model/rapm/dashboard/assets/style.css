@@ -665,3 +665,62 @@ label.btn.fx-imp{margin-top:0; color:#fff; text-transform:none; letter-spacing:0
   .fx-trades td small{min-width:180px}
   #fx-root select.fx-slot{max-width:150px}
 }
+
+/* ===== team suite ===== */
+.ts-card{gap:5px; padding:12px 10px; text-align:center; min-width:0}
+.ts-card-top{display:flex; align-items:center; justify-content:space-between; width:100%; gap:6px}
+.ts-card-rk{font-size:11px; font-weight:700; color:var(--muted); min-width:26px; text-align:left}
+.ts-card-rec{font-size:13px; font-weight:700; min-width:26px; text-align:right; font-variant-numeric:tabular-nums}
+.ts-card-proj{font-size:12px; color:var(--ink-2)} .ts-card-proj b{font-size:15px}
+.ts-card-next{color:var(--ink-2) !important; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%}
+.ts-kpis{display:grid; grid-template-columns:repeat(auto-fit,minmax(128px,1fr)); gap:1px; background:var(--rule);
+  border:1px solid var(--rule); margin:-12px 0 12px}
+.ts-kpis-in{margin:0 0 6px}
+.ts-kpi{background:var(--panel); padding:9px 12px; min-width:0}
+.ts-kpi .k{font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.06em; font-weight:700}
+.ts-kpi .v{font-size:19px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.3}
+.ts-kpi .v small{font-size:12px}
+.ts-kpi .s{font-size:11px; color:var(--muted); overflow-wrap:anywhere}
+.ts-contrib{font-size:12px; color:var(--ink-2); line-height:1.7}
+.ts-rk{display:inline-block; font-size:10.5px; font-weight:700; padding:0 5px; background:var(--panel-2); color:var(--ink-2)}
+.ts-rk.pos{color:var(--pos)} .ts-rk.neg{color:var(--neg)}
+.ts-tabs button small{font-size:10px; color:var(--neg); margin-left:2px}
+.ts-chart{height:280px}
+.ts-form{display:inline-flex; margin-left:8px; vertical-align:middle}
+.ts-upset{display:inline-block; font-size:10px; font-weight:700; padding:0 5px; margin-left:4px; background:var(--r-org); color:#3c2800}
+.ts-who{white-space:nowrap}
+.ts-who .rb{margin-left:3px}
+.ts-wp{display:inline-block; min-width:40px; padding:1px 5px; text-align:center; font-weight:700}
+.ts-inj{display:inline-block; font-size:9.5px; font-weight:700; padding:0 4px; color:#fff; background:var(--neg); vertical-align:middle}
+.ts-inj.gtd{background:var(--r-org); color:#3c2800}
+.ts-roster td{white-space:nowrap}
+table.grid.ts-roster tbody td,table.grid.ts-roster thead th{padding-left:7px; padding-right:7px}
+.ts-roster thead th{cursor:pointer; user-select:none; white-space:nowrap}
+.ts-hot{text-decoration:underline; text-underline-offset:3px}
+.ts-tot td{background:var(--panel-2); font-weight:600}
+.ts-more summary{cursor:pointer; font-size:12.5px; color:var(--ink-2); margin:10px 0 8px}
+.ts-bar{display:grid; grid-template-columns:minmax(0,150px) 1fr 30px 38px; align-items:center; gap:8px; margin:6px 0}
+.ts-bar-l{font-size:12px; color:var(--ink-2); text-align:right; line-height:1.25; min-width:0; overflow-wrap:anywhere}
+.ts-bar-l small{display:block; font-size:10px; color:var(--muted)}
+.ts-bar .fp-track{position:relative}
+.ts-bar-mid{position:absolute; left:50%; top:0; bottom:0; width:1px; background:var(--rule-dk)}
+.ts-bar-v{font-size:12px; font-weight:700; font-variant-numeric:tabular-nums}
+.ts-cap{position:relative; height:34px; background:var(--panel-2); margin:14px 0 22px}
+.ts-cap-bar{height:100%; background:var(--accent); opacity:.75}
+.ts-cap-line{position:absolute; top:-4px; bottom:-4px; width:2px; background:var(--ink)}
+.ts-cap-line em{position:absolute; top:100%; left:50%; transform:translateX(-50%); font-style:normal; font-size:10px; color:var(--muted); white-space:nowrap; margin-top:2px}
+.ts-cap-line:nth-child(odd) em{top:auto; bottom:100%; margin:0 0 2px}
+#view-team .panel-row > .panel{margin-bottom:14px}
+#view-team .rl-row b{font-variant-numeric:tabular-nums; font-size:12.5px}
+@media (max-width:640px){
+  .ts-tabs{display:grid; grid-template-columns:repeat(3,1fr); gap:4px}
+  .ts-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .ts-kpi .v{font-size:17px}
+  .ts-kpi:last-child:nth-child(odd){grid-column:1 / -1}
+  .ts-chart{height:230px}
+  .ts-bar{grid-template-columns:minmax(0,104px) 1fr 26px 36px; gap:6px}
+  .ts-form i{width:13px; height:13px}
+  #view-team .rl-row .mn{white-space:normal; text-align:right}
+  #view-team .rl-row .nm{min-width:0}
+  .ts-cap-line em{font-size:9.5px}
+}

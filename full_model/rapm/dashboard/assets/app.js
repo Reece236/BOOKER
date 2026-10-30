@@ -1493,8 +1493,8 @@
     });
     return { five, items, known, alphas };
   }
-  function renderLineupBalance(roster) {
-    const box = document.getElementById("ll-balance");
+  function renderLineupBalance(roster, target) {
+    const box = target || document.getElementById("ll-balance");
     if (!box) return;
     const b = lineupBalance(roster);
     if (!b) { box.innerHTML = `<p class="result-note">Needs at least 5 players with minutes.</p>`; return; }
@@ -2981,47 +2981,504 @@
   }
 
   /* ---- Teams -------------------------------------------------------------- */
+  // Team suite: everything is derived client-side from D (daily re-sim in D.liveOdds,
+  // preseason sims, in-season timeline, schedule + model win probs, live player rows,
+  // trade-machine rotation, injuries). Computed once per page load for all 30 teams so
+  // every number can be ranked against the league.
+  const TS = { conf: "all", tab: "overview", sort: { key: "projMin", dir: -1 }, cur: null };
+  const TS_SKILLS = ["three_pct", "rim_finish", "efficiency", "self_creation", "playmaking", "ball_security",
+    "foul_draw", "rebounding", "rim_protect", "def_interior", "def_perimeter", "steals"];
+  const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
+  const pctS = (v, d = 0) => v == null ? "–" : (v >= 0.995 && d === 0 ? ">99%" : v > 0 && v < 0.005 && d === 0 ? "<1%" : (100 * v).toFixed(d) + "%");
+  const dShort = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const lastName = (n) => String(n || "").split(" ").slice(-1)[0];
+  // rank of each team on a value (1 = highest unless asc)
+  function tsRank(T, f, asc) {
+    const ks = Object.keys(T).filter((t) => f(T[t]) != null);
+    ks.sort((a, b) => asc ? f(T[a]) - f(T[b]) : f(T[b]) - f(T[a]));
+    const r = {}; ks.forEach((t, i) => { r[t] = i + 1; }); return r;
+  }
+  let _ts = null;
+  function tsData() {
+    if (_ts) return _ts;
+    const S = lastFull + 1;
+    const today = (D.liveOdds && D.liveOdds.date) || D.generated || null;
+    const LO = D.liveOdds ? Object.fromEntries((D.liveOdds.rows || []).map((r) => [r.team, r])) : {};
+    const PRE = {}; (D.preseason || []).forEach((p) => { if (p.season === S) PRE[p.team] = p; });
+    const teams = Object.keys(PRE).length ? Object.keys(PRE) : Object.keys(D.teamNames);
+    const T = {};
+    teams.forEach((t) => {
+      const pre = PRE[t] || {}, lo = LO[t] || null;
+      T[t] = { team: t, conf: CONF_E.has(t) ? "E" : "W", pre, lo, played: [], left: [], w: 0, l: 0, pf: 0, pa: 0,
+        hw: 0, hl: 0, aw: 0, al: 0,
+        preW: pre.projWins != null ? pre.projWins : pre.simMean,
+        nowW: lo ? lo.projWins : (pre.projWins != null ? pre.projWins : pre.simMean),
+        net: lo ? lo.net : pre.predNet };
+    });
+    const oppNet = (t) => T[t] ? T[t].net : null;
+    FM.games.forEach((g, gi) => {
+      if (g.season !== S || g.type !== "R") return;
+      [g.home, g.away].forEach((t) => {
+        const o = T[t]; if (!o) return;
+        const home = t === g.home, opp = home ? g.away : g.home;
+        const e = { gi, g, home, opp, p: g.pHome != null ? (home ? g.pHome : 1 - g.pHome) : null };
+        if (g.hPts != null) {
+          e.my = home ? g.hPts : g.aPts; e.op = home ? g.aPts : g.hPts; e.won = e.my > e.op;
+          if (e.won) { o.w++; home ? o.hw++ : o.aw++; } else { o.l++; home ? o.hl++ : o.al++; }
+          o.pf += e.my; o.pa += e.op; o.played.push(e);
+        } else o.left.push(e);
+      });
+    });
+    const byDate = (a, b) => a.g.date < b.g.date ? -1 : a.g.date > b.g.date ? 1 : a.g.id - b.g.id;
+    const mean = (a) => a.length ? a.reduce((s, v) => s + v, 0) / a.length : null;
+    // live player rows by team (season S)
+    const ROWS = {}; D.players.forEach((p) => { if (p.season === S && T[p.team]) (ROWS[p.team] = ROWS[p.team] || []).push(p); });
+    const TP = {}; ((D.trade && D.trade.players) || []).forEach((p) => { (TP[p.team] = TP[p.team] || []).push(p); });
+    const BUDGET = (D.trade && D.trade.teamBudget) || 82 * 240;
+    const SS = styleByPid();
+    Object.values(T).forEach((o) => {
+      o.played.sort(byDate); o.left.sort(byDate);
+      o.gp = o.played.length; o.mov = o.gp ? (o.pf - o.pa) / o.gp : null;
+      // streak + last 10
+      let k = 0; const last = o.played.length ? o.played[o.played.length - 1].won : null;
+      for (let i = o.played.length - 1; i >= 0 && o.played[i].won === last; i--) k++;
+      o.streak = last == null ? null : (last ? "W" : "L") + k;
+      const l10 = o.played.slice(-10); o.l10w = l10.filter((e) => e.won).length; o.l10l = l10.length - o.l10w;
+      // schedule strength (opponent current net) + model win prob
+      o.sosLeft = mean(o.left.map((e) => oppNet(e.opp)).filter((v) => v != null));
+      o.sosPlayed = mean(o.played.map((e) => oppNet(e.opp)).filter((v) => v != null));
+      o.pLeft = mean(o.left.map((e) => e.p).filter((v) => v != null));
+      o.xLeft = o.left.reduce((s, e) => s + (e.p != null ? e.p : 0.5), 0);
+      o.xPlayed = o.played.reduce((s, e) => s + (e.p != null ? e.p : 0.5), 0);
+      o.upW = o.played.filter((e) => e.won && e.p != null && e.p < 0.5).length;
+      o.upL = o.played.filter((e) => !e.won && e.p != null && e.p > 0.5).length;
+      o.next = o.left.find((e) => !today || e.g.date >= today) || o.left[0] || null;
+      // roster
+      o.rows = ROWS[o.team] || [];
+      const pm = o.rows.reduce((s, p) => s + (p.projMin || 0), 0) || 1;
+      o.projMinSum = pm;
+      o.rows.forEach((p) => {
+        p._tsShare = p.projMin ? p.projMin / pm : null;
+        // WAA so far vs what the preseason expected by now (pre rating x expected minutes so far)
+        p._tsExp = p.projMin && p._lpre != null ? KPM * p.projMin * (o.gp / 82) * p._lpre : (p._lpre != null ? 0 : null);
+        p._tsVs = p._lwaa != null && p._tsExp != null ? p._lwaa - p._tsExp : null;
+        const ci = (D.fantasy && D.fantasy.injCbs || {})[p.pid], ei = (D.fantasy && D.fantasy.injuries || {})[p.pid];
+        p._tsInj = ci || ei ? { cbs: ci || null, espn: ei || null } : null;
+      });
+      // off / def contributions on the projected rotation (trade-machine minutes; same as
+      // D.trade.teamNet) and the in-season filter's move since opening night
+      const tp = TP[o.team] || [];
+      const den = BUDGET / 5;
+      o.offPre = tp.reduce((s, p) => s + (p.impactOff || 0) * p.minutes, 0) / den;
+      o.defPre = tp.reduce((s, p) => s + (p.impactDef || 0) * p.minutes, 0) / den;
+      const liveBy = Object.fromEntries(o.rows.map((p) => [p.pid, p]));
+      let mo = 0, md = 0;
+      tp.forEach((p) => { const L = (liveBy[p.pid] || {}).live;
+        if (L && L.nowO != null && L.openO != null) { mo += (L.nowO - L.openO) * p.minutes; md += (L.nowD - L.openD) * p.minutes; } });
+      o.offNow = o.offPre + mo / den; o.defNow = o.defPre + md / den;
+      o.tp = tp;
+      // skill profile (minutes-weighted projected percentiles)
+      o.skills = {};
+      TS_SKILLS.forEach((key) => {
+        let s = 0, w = 0, label = null;
+        o.rows.forEach((p) => { const sk = p.skills && p.skills[key]; const m = p.projMin || 0;
+          if (sk && sk.pct != null && m > 0) { s += sk.pct * m; w += m; label = label || sk.label; } });
+        if (w > 0) o.skills[key] = { val: s / w, label };
+      });
+      // style axes (latest real season DNA, projected minutes)
+      o.axes = {};
+      const axw = {};
+      o.rows.forEach((p) => { const ax = (SS[p.pid] || {}).ax, m = p.projMin || 0; if (!ax || !m) return;
+        Object.keys(ax).forEach((a) => { if (typeof ax[a] !== "number") return;
+          axw[a] = axw[a] || [0, 0]; axw[a][0] += ax[a] * m; axw[a][1] += m; }); });
+      Object.keys(axw).forEach((a) => { o.axes[a] = axw[a][0] / axw[a][1]; });
+      o.fit = teamFit(o.rows.filter((p) => p.projMin > 0).map((p) => ({ pid: p.pid, minutes: p.projMin })));
+      // money
+      const paid = o.rows.filter((p) => p.marketAav2026 != null);
+      o.payroll = paid.reduce((s, p) => s + p.marketAav2026, 0);
+      o.surplus = o.rows.reduce((s, p) => s + (p.surplus || 0), 0);
+      o.tv = o.rows.reduce((s, p) => s + (p.trueValue != null ? p.trueValue : 0), 0);
+      o.nPaid = paid.length;
+      // injuries -> games and minutes missed, wins at stake vs replacement level
+      const REPL = (D.trade && D.trade.replacementImpact != null) ? D.trade.replacementImpact : -2.5;
+      o.inj = o.rows.filter((p) => p._tsInj).map((p) => {
+        const c = p._tsInj.cbs, e = p._tsInj.espn;
+        const status = c ? c[0] : e[0], what = c ? c[1] : e[1], ret = c ? c[2] : null, outS = c ? !!c[3] : false;
+        const gtd = /game time|day-to-day|questionable|probable/i.test(status || "");
+        const gm = outS ? o.left.length : ret ? o.left.filter((x) => x.g.date < ret).length : gtd ? 0 : null;
+        const perG = p.projMin ? p.projMin / 82 : (p._lmpg || 0);
+        const minLost = gm != null ? gm * perG : null;
+        const now = p._lnow != null ? p._lnow : p.bookerScore;
+        const wins = minLost != null && now != null ? KPM * minLost * (now - REPL) : null;
+        return { p, status, what, ret, outS, gtd, gm, minLost, wins, upd: c ? c[4] : (e ? e[2] : null), espn: e };
+      }).sort((a, b) => (b.wins || 0) - (a.wins || 0));
+      o.injWins = o.inj.reduce((s, x) => s + Math.max(0, x.wins || 0), 0);
+      o.injShare = o.inj.filter((x) => !x.gtd).reduce((s, x) => s + (x.p.projMin || 0), 0) / pm;
+    });
+    // league ranks
+    const R = {
+      nowW: tsRank(T, (o) => o.nowW), net: tsRank(T, (o) => o.net), mov: tsRank(T, (o) => o.mov),
+      sosLeft: tsRank(T, (o) => o.sosLeft), sosPlayed: tsRank(T, (o) => o.sosPlayed), pLeft: tsRank(T, (o) => o.pLeft, true),
+      offPre: tsRank(T, (o) => o.offPre), defPre: tsRank(T, (o) => o.defPre),
+      offNow: tsRank(T, (o) => o.offNow), defNow: tsRank(T, (o) => o.defNow),
+      payroll: tsRank(T, (o) => o.payroll || null), surplus: tsRank(T, (o) => o.surplus), injWins: tsRank(T, (o) => o.injWins),
+      skill: {}, axis: {}, fit: {},
+    };
+    TS_SKILLS.forEach((k) => { R.skill[k] = tsRank(T, (o) => o.skills[k] ? o.skills[k].val : null); });
+    const axNames = new Set(); Object.values(T).forEach((o) => Object.keys(o.axes).forEach((a) => axNames.add(a)));
+    axNames.forEach((a) => { R.axis[a] = tsRank(T, (o) => o.axes[a]); });
+    FIT_DIMS.forEach(([name], i) => { R.fit[name] = tsRank(T, (o) => o.fit ? o.fit[i].val : null); });
+    const confRank = {};
+    ["E", "W"].forEach((c) => Object.values(T).filter((o) => o.conf === c).sort((a, b) => b.nowW - a.nowW)
+      .forEach((o, i) => { confRank[o.team] = i + 1; }));
+    const lgAvg = (f) => mean(Object.values(T).map(f).filter((v) => v != null));
+    _ts = { S, today, T, R, confRank, lgAvg, n: Object.keys(T).length };
+    return _ts;
+  }
+  const rankTag = (r, n) => r == null ? "" : `<span class="ts-rk ${r <= Math.ceil(n / 3) ? "pos" : r > n - Math.ceil(n / 3) ? "neg" : ""}">${ordinal(r)}</span>`;
+  // next game label from a team's perspective
+  function tsGameLine(e, today) {
+    if (!e) return "";
+    const when = today && e.g.date === today ? "Today" : dHuman(e.g.date).split(",")[0] + " " + dShort(e.g.date);
+    return `${when} ${e.home ? "vs" : "@"} ${e.opp}${e.p != null ? ` · ${Math.round(e.p * 100)}%` : ""}`;
+  }
+
+  /* ---- Teams grid ---- */
   function renderTeamsGrid() {
-    const pre = {}; (D.preseason || []).forEach((p) => { if (p.season === lastFull + 1) pre[p.team] = p; });
-    const abs = Object.keys(D.teamNames).sort((a, b) => ((pre[b] || {}).pChamp || 0) - ((pre[a] || {}).pChamp || 0));
-    $("#fm-teams").innerHTML = abs.map((ab) => {
-      const p = pre[ab] || {};
-      return `<button class="team-card" data-t="${ab}">${tmono(ab, "lg")}<b>${teamName(ab)}</b>
-        <small>${p.projWins != null ? Math.round(p.projWins) + " proj W" : ""}${p.pChamp != null ? ` \u00b7 ${(p.pChamp * 100).toFixed(1)}% title` : ""}</small></button>`;
+    const X = tsData();
+    const modes = [["all", "League"], ["W", "West"], ["E", "East"]];
+    $("#fm-teams-mode").innerHTML = modes.map(([k, l]) => `<button data-m="${k}" class="${TS.conf === k ? "on" : ""}">${l}</button>`).join("");
+    const list = Object.values(X.T).filter((o) => TS.conf === "all" || o.conf === TS.conf).sort((a, b) => b.nowW - a.nowW);
+    $("#fm-teams").innerHTML = list.map((o, i) => {
+      const d = o.nowW != null && o.preW != null ? o.nowW - o.preW : null;
+      const lo = o.lo || {};
+      return `<button class="team-card ts-card" data-t="${o.team}">
+        <span class="ts-card-top"><span class="ts-card-rk">${i + 1}</span>${tmono(o.team, "lg")}<span class="ts-card-rec">${o.w}–${o.l}</span></span>
+        <b>${teamName(o.team)}</b>
+        <span class="ts-card-proj"><b>${o.nowW != null ? o.nowW.toFixed(1) : "–"}</b> proj W ${d != null ? `<span class="${d >= 0.05 ? "pos" : d <= -0.05 ? "neg" : ""}">${signed(d, 1)}</span>` : ""}</span>
+        <small>PO ${pctS(lo.pPlayoff != null ? lo.pPlayoff : o.pre.pPlayoff)} · title ${pctS(lo.pChamp != null ? lo.pChamp : o.pre.pChamp, 1)}</small>
+        <small class="ts-card-next">${o.next ? tsGameLine(o.next, X.today) : "season complete"}</small></button>`;
     }).join("");
+    $("#fm-teams-note").innerHTML = D.liveOdds
+      ? `Updated daily (re-simulation as of ${D.liveOdds.date}): record so far + 4,000 simulations of the rest of the schedule. ` +
+        `Proj W = average final wins, coloured change = vs the preseason projection; PO = top-8 in the conference; next game shows the model's win probability. ` +
+        `${TS.conf === "all" ? "Ranked league-wide" : "Ranked within the conference"} by projected wins.`
+      : `Preseason projection (${seasonLabel(X.S)}).`;
   }
   $("#fm-teams").addEventListener("click", (e) => {
     const c = e.target.closest(".team-card"); if (c) openTeam(c.dataset.t);
   });
+  $("#fm-teams-mode").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return; TS.conf = b.dataset.m; renderTeamsGrid();
+  });
+
+  /* ---- Team page ---- */
+  const TS_TABS = [["overview", "Overview"], ["schedule", "Schedule"], ["roster", "Roster"],
+    ["strengths", "Strengths"], ["value", "Value"], ["injuries", "Injuries"]];
   function openTeam(ab) {
+    const X = tsData();
+    if (!X.T[ab]) return;
+    if (TS.cur !== ab) { TS.tab = "overview"; TS.sort = { key: "projMin", dir: -1 }; }
+    TS.cur = ab;
     showView("team");
-    const p = (D.preseason || []).find((x) => x.season === lastFull + 1 && x.team === ab) || {};
+    const o = X.T[ab], lo = o.lo || {}, pre = o.pre, n = X.n;
+    const dW = o.nowW != null && o.preW != null ? o.nowW - o.preW : null;
+    const dd = (now, was, d) => now == null || was == null ? "" :
+      `<small class="${now - was >= 0.0005 ? "pos" : now - was <= -0.0005 ? "neg" : "muted"}">${(now - was >= 0 ? "+" : "") + (100 * (now - was)).toFixed(d || 0)} vs pre</small>`;
+    const kpi = (k, v, sub) => `<div class="ts-kpi"><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`;
     $("#fm-team-head").innerHTML = `<div class="th-head">${tmono(ab, "xl")}
-      <div><h2>${teamName(ab)}</h2><div class="th-sub">${seasonLabel(lastFull + 1)} outlook</div></div>
-      <div class="th-stats">
-        <div><div class="k">Proj W\u2013L</div><div class="v">${p.projWins != null ? Math.round(p.projWins) + "\u2013" + (82 - Math.round(p.projWins)) : "\u2013"}</div></div>
-        <div><div class="k">Net</div><div class="v">${p.predNet != null ? signed(p.predNet, 1) : "\u2013"}</div></div>
-        <div><div class="k">Playoffs</div><div class="v">${p.pPlayoff != null ? Math.round(p.pPlayoff * 100) + "%" : "\u2013"}</div></div>
-        <div><div class="k">Title</div><div class="v">${p.pChamp != null ? (p.pChamp * 100).toFixed(1) + "%" : "\u2013"}</div></div>
-      </div></div>`;
-    const squad = D.players.filter((x) => x.predictive && x.season === lastFull + 1 && x.team === ab && x.bookerScore != null)
-      .sort((a, b) => b.bookerScore - a.bookerScore).slice(0, 15);
-    const games = FM.games.map((g, gi) => ({ ...g, gi }))
-      .filter((g) => g.home === ab || g.away === ab);
-    const recent = games.filter((g) => g.hPts != null).slice(-6);
-    const next = games.filter((g) => g.hPts == null).slice(0, 6);
-    $("#fm-team-body").innerHTML =
-      `<div class="panel"><h3 class="panel-title">Squad <span class="panel-hint">projected ${seasonLabel(lastFull + 1)} rotation \u2014 badge = season-level rating on the match scale</span></h3>
-        <div class="rating-list">` + squad.map((x) =>
-          `<div class="rl-row" data-pid="${x.pid}"><span class="nm">${x.player}</span>
-           <span class="mn">${x.min != null ? Math.round(x.min).toLocaleString() + " min" : ""}</span>${rbadge(score10(x.bookerScore))}</div>`).join("") +
-      `</div></div>
-      ${next.length ? `<div class="section-rule">Fixtures</div><div class="match-list">` + next.map(matchRowHtml).join("") + `</div>` : ""}
-      ${recent.length ? `<div class="section-rule">Recent results</div><div class="match-list">` + recent.map(matchRowHtml).join("") + `</div>` : ""}`;
+      <div><h2>${teamName(ab)}</h2><div class="th-sub">${seasonLabel(X.S)} · ${ordinal(X.confRank[ab])} in the ${o.conf === "E" ? "East" : "West"} by projected wins` +
+      `${D.liveOdds ? ` · updated daily, as of ${D.liveOdds.date}` : ""}</div></div></div>
+      <div class="ts-kpis">
+        ${kpi("Record", `${o.w}–${o.l}`, `home ${o.hw}–${o.hl} · away ${o.aw}–${o.al}`)}
+        ${kpi("Streak / L10", `${o.streak || "–"}`, o.gp ? `last ${o.l10w + o.l10l}: ${o.l10w}–${o.l10l}` : "no games yet")}
+        ${kpi("Proj wins", `${o.nowW != null ? o.nowW.toFixed(1) : "–"}${dW != null ? ` <small class="${dW >= 0.05 ? "pos" : dW <= -0.05 ? "neg" : "muted"}">${signed(dW, 1)}</small>` : ""}`,
+          `${lo.p10 != null ? `${lo.p10}–${lo.p90} now` : ""}${pre.p10 != null ? ` · pre ${fmt(o.preW, 1)} (${pre.p10}–${pre.p90})` : ""}`)}
+        ${kpi("Net rating", o.net != null ? signed(o.net, 1) : "–", `${rankTag(X.R.net[ab], n)} · pre ${signed(pre.predNet, 1)}${o.mov != null ? ` · MOV ${signed(o.mov, 1)}` : ""}`)}
+        ${kpi("Playoffs", pctS(lo.pPlayoff != null ? lo.pPlayoff : pre.pPlayoff), dd(lo.pPlayoff, pre.pPlayoff))}
+        ${kpi("Top 6", pctS(lo.pTop6), "avoids the play-in")}
+        ${kpi("Title", pctS(lo.pChamp != null ? lo.pChamp : pre.pChamp, 1), dd(lo.pChamp, pre.pChamp, 1))}
+      </div>`;
+    $("#fm-team-tabs").innerHTML = TS_TABS.map(([k, l]) => `<button data-tt="${k}" class="${TS.tab === k ? "on" : ""}">${l}${k === "injuries" && o.inj.length ? ` <small>${o.inj.length}</small>` : ""}</button>`).join("");
+    renderTeamTab();
+  }
+  function renderTeamTab() {
+    const X = tsData(), o = X.T[TS.cur];
+    $$("#fm-team-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tt === TS.tab));
+    destroy("teamTraj");
+    const body = $("#fm-team-body");
+    const f = { overview: tsOverview, schedule: tsSchedule, roster: tsRoster, strengths: tsStrengths, value: tsValue, injuries: tsInjuries }[TS.tab];
+    body.innerHTML = f(o, X);
+    if (TS.tab === "overview") tsTrajChart(o, X);
+  }
+  $("#fm-team-tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return; TS.tab = b.dataset.tt; renderTeamTab();
+  });
+
+  // results / fixtures rows (team perspective)
+  function tsMotm(e) {
+    const rs = gameRatings(e.gi); if (!rs.length) return null;
+    const bx = {}; (boxOf(e.g) || []).forEach((r) => (bx[r[0]] = r));
+    const side = (t) => rs.filter(([pid]) => (bx[pid] ? bx[pid][2] : (rowOf(pid) || {}).team) === t).sort((a, b) => b[1] - a[1])[0];
+    const nm = (x) => x ? { pid: x[0], r: x[1], n: (rowOf(x[0]) || {}).player || (bx[x[0]] || [])[1] || String(x[0]) } : null;
+    return { me: nm(side(TS.cur)), op: nm(side(e.opp)) };
+  }
+  function tsResultsTable(list, X) {
+    if (!list.length) return `<p class="result-note">No games played yet.</p>`;
+    return `<div class="table-scroll"><table class="grid ts-games"><thead><tr><th class="col-text">Date</th><th class="col-text">Opponent</th>
+      <th class="col-text">Result</th><th title="model pre-game win probability for this team">Model</th><th class="col-text">Best player (rating)</th><th class="col-text">Opp best</th></tr></thead><tbody>` +
+      list.slice().reverse().map((e) => {
+        const up = e.p != null && (e.won ? e.p < 0.5 : e.p > 0.5);
+        const m = tsMotm(e);
+        const who = (x) => x ? `${lastName(x.n)} ${rbadge(x.r)}` : "—";
+        return `<tr class="clickable" data-gi="${e.gi}"><td class="col-text">${dShort(e.g.date)}</td>
+          <td class="col-text">${e.home ? "vs" : "@"} <span class="team-tag">${e.opp}</span></td>
+          <td class="col-text"><b class="${e.won ? "pos" : "neg"}">${e.won ? "W" : "L"}</b> ${e.my}–${e.op}${up ? ` <span class="ts-upset" title="${e.won ? "won as the model underdog" : "lost as the model favourite"}">${e.won ? "upset W" : "upset L"}</span>` : ""}</td>
+          <td>${e.p != null ? Math.round(e.p * 100) + "%" : "—"}</td>
+          <td class="col-text ts-who">${who(m && m.me)}</td><td class="col-text ts-who">${who(m && m.op)}</td></tr>`;
+      }).join("") + `</tbody></table></div>`;
+  }
+  function tsFixturesTable(list, X) {
+    if (!list.length) return `<p class="result-note">No games left.</p>`;
+    return `<div class="table-scroll"><table class="grid ts-games"><thead><tr><th class="col-text">Date</th><th class="col-text">Opponent</th>
+      <th title="model win probability for this team">Win %</th><th title="opponent's current net rating">Opp net</th><th title="opponent's projected wins now">Opp proj W</th></tr></thead><tbody>` +
+      list.map((e) => { const op = X.T[e.opp] || {};
+        return `<tr class="clickable" data-gi="${e.gi}"><td class="col-text">${dHuman(e.g.date)}</td>
+          <td class="col-text">${e.home ? "vs" : "@"} <span class="team-tag">${e.opp}</span></td>
+          <td>${e.p != null ? `<span class="ts-wp" style="background:${pctColor(e.p * 100, 0.28)}">${Math.round(e.p * 100)}%</span>` : "—"}</td>
+          <td>${op.net != null ? signed(op.net, 1) : "—"}</td><td>${op.nowW != null ? op.nowW.toFixed(1) : "—"}</td></tr>`;
+      }).join("") + `</tbody></table></div>`;
+  }
+  function tsCarry(o) {
+    const rows = o.rows.filter((p) => p._tsVs != null && (p._lmin || 0) > 0);
+    if (!rows.length || !o.gp) return "";
+    const up = rows.slice().sort((a, b) => b._tsVs - a._tsVs).slice(0, 3).filter((p) => p._tsVs > 0);
+    const dn = rows.slice().sort((a, b) => a._tsVs - b._tsVs).slice(0, 3).filter((p) => p._tsVs < 0);
+    const li = (p) => `<div class="rl-row" data-pid="${p.pid}"><span class="nm">${p.player}</span>
+      <span class="mn">${p._lmin} min · BOOKER ${signed(p._lnow, 1)} (${p._ldelta != null ? signed(p._ldelta, 2) : "–"})</span>
+      <b class="${p._tsVs >= 0 ? "pos" : "neg"}">${signed(p._tsVs, 2)}</b></div>`;
+    return `<div class="panel"><h3 class="panel-title">Carrying the team / falling short <span class="panel-hint">WAA so far minus what the preseason expected by now</span></h3>
+      <div class="panel-row"><div class="rating-list"><div class="rl-head">Ahead of expectation</div>${up.map(li).join("") || `<div class="rl-row"><span class="mn">nobody yet</span></div>`}</div>
+      <div class="rating-list"><div class="rl-head">Behind expectation</div>${dn.map(li).join("") || `<div class="rl-row"><span class="mn">nobody yet</span></div>`}</div></div>
+      <p class="result-note">Expected = preseason BOOKER × his projected minutes pro-rated to ${o.gp} game${o.gp === 1 ? "" : "s"}. Beating it means more minutes, a better in-season rating, or both. Small samples early in the season.</p></div>`;
+  }
+  function tsOverview(o, X) {
+    const recent = o.played.slice(-5), nxt = o.left.filter((e) => !X.today || e.g.date >= X.today).slice(0, 5);
+    const form = `<span class="form ts-form">` + o.played.slice(-10).map((e) => `<i class="${e.won ? "w" : "l"}" title="${dShort(e.g.date)} ${e.home ? "vs" : "@"} ${e.opp} ${e.my}-${e.op}">${e.won ? "W" : "L"}</i>`).join("") + `</span>`;
+    const injOut = o.inj.filter((x) => !x.gtd);
+    return `<div class="panel"><h3 class="panel-title">Season trajectory <span class="panel-hint">projected final wins, day by day</span></h3>
+        <div class="chart-box ts-chart"><canvas id="ts-traj"></canvas></div>
+        <p class="result-note" id="ts-traj-note"></p></div>
+      <div class="panel-row">
+        <div class="panel"><h3 class="panel-title">Recent form ${o.gp ? form : ""}</h3>
+          ${recent.length ? `<div class="match-list">` + recent.slice().reverse().map((e) => matchRowHtml({ ...e.g, gi: e.gi })).join("") + `</div>` : `<p class="result-note">No games yet.</p>`}
+          <p class="result-note">vs model: ${o.w} wins against ${o.xPlayed.toFixed(1)} expected from the pre-game win probabilities${o.upW || o.upL ? ` (${o.upW} upset win${o.upW === 1 ? "" : "s"}, ${o.upL} upset loss${o.upL === 1 ? "" : "es"})` : ""}.</p></div>
+        <div class="panel"><h3 class="panel-title">Next up</h3>
+          ${nxt.length ? `<div class="match-list">` + nxt.map((e) => matchRowHtml({ ...e.g, gi: e.gi })).join("") + `</div>` : `<p class="result-note">No games left.</p>`}
+          <p class="result-note">Remaining schedule: ${rankTag(X.R.sosLeft[o.team], X.n)} hardest (avg opponent net ${o.sosLeft != null ? signed(o.sosLeft, 1) : "–"}); see Schedule.</p></div>
+      </div>
+      ${tsCarry(o)}
+      ${injOut.length ? `<div class="panel"><h3 class="panel-title">Out right now <span class="panel-hint">${Math.round(o.injShare * 100)}% of projected rotation minutes</span></h3>
+        <div class="rating-list">` + injOut.slice(0, 5).map((x) => `<div class="rl-row" data-pid="${x.p.pid}"><span class="nm">${x.p.player}</span>
+          <span class="mn">${x.what || ""} · ${x.outS ? "out for season" : x.ret ? "back ~" + dShort(x.ret) : x.status}</span></div>`).join("") + `</div></div>` : ""}`;
+  }
+  function tsTrajChart(o, X) {
+    const tl = (D.timeline || []).filter((z) => z.season === X.S && z.team === o.team).sort((a, b) => a.date < b.date ? -1 : 1);
+    const note = $("#ts-traj-note"), cv = $("#ts-traj");
+    if (!cv) return;
+    const pre = o.preW, p10 = o.pre.p10, p90 = o.pre.p90, lo = o.lo;
+    // the in-season timeline runs on its own scale; its day-to-day moves are aligned so
+    // the path ends at today's re-simulated number (the headline).
+    const end = lo ? lo.projWins : (tl.length ? pre + tl[tl.length - 1].projFinal - tl[0].projFinal : pre);
+    const lastTl = tl.length ? tl[tl.length - 1].projFinal : 0;
+    const labels = ["Preseason"].concat(tl.map((z) => dShort(z.date)));
+    const path = [pre].concat(tl.map((z) => end - (lastTl - z.projFinal)));
+    if (lo && (!tl.length || tl[tl.length - 1].date !== lo.date)) { labels.push(dShort(lo.date)); path.push(lo.projWins); }
+    const wins = [0].concat(tl.map((z) => z.wtd));
+    if (labels.length > wins.length) wins.push(o.w);
+    const N = labels.length;
+    const flat = (v) => labels.map(() => v);
+    const band = (v) => labels.map((_, i) => i === N - 1 && lo ? v : null);
+    charts.teamTraj = new Chart(cv, {
+      data: { labels, datasets: [
+        { type: "line", label: "pre p90", data: flat(p90), borderWidth: 0, pointRadius: 0, fill: false },
+        { type: "line", label: "Preseason 10–90%", data: flat(p10), borderWidth: 0, pointRadius: 0, fill: "-1", backgroundColor: "rgba(20,19,16,.06)" },
+        { type: "line", label: "Preseason projection", data: flat(pre), borderColor: "rgba(20,19,16,.45)", borderDash: [5, 4], borderWidth: 1.2, pointRadius: 0 },
+        { type: "line", label: "Projected final wins", data: path, borderColor: TEAM_COLOR[o.team] || COL.ink, backgroundColor: TEAM_COLOR[o.team] || COL.ink, borderWidth: 2.2, pointRadius: 2.5, tension: .2 },
+        { type: "line", label: "Today 10–90%", data: band(lo ? lo.p90 : null), showLine: false, pointStyle: "line", pointRadius: 8, pointBorderWidth: 2, borderColor: COL.ink },
+        { type: "line", label: "today p10", data: band(lo ? lo.p10 : null), showLine: false, pointStyle: "line", pointRadius: 8, pointBorderWidth: 2, borderColor: COL.ink },
+      ] },
+      options: { maintainAspectRatio: false, animation: false, interaction: { mode: "index", intersect: false },
+        plugins: { legend: { position: "bottom", labels: { boxWidth: 10, filter: (it) => !/p90|p10/.test(it.text) } },
+          tooltip: { callbacks: { label: (c) => {
+            const L = c.dataset.label;
+            if (L === "Projected final wins") return `Projected final wins: ${(+c.raw).toFixed(1)} (${wins[c.dataIndex]} wins so far)`
+              + (c.dataIndex === N - 1 && lo ? `, 10\u201390% ${lo.p10}\u2013${lo.p90}` : "");
+            if (L === "Preseason projection") return `Preseason: ${(+c.raw).toFixed(1)}${p10 != null ? ` (10\u201390% ${p10}\u2013${p90})` : ""}`;
+            return null;
+          } } } },
+        scales: { y: { title: { display: true, text: "projected wins" }, grid: { color: chartGrid() }, suggestedMin: Math.max(0, Math.min(p10 || pre, lo ? lo.p10 : pre) - 2), suggestedMax: Math.min(82, Math.max(p90 || pre, lo ? lo.p90 : pre) + 2) },
+                  x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } } } },
+    });
+    if (note) note.textContent = `${fmt(pre, 1)} preseason → ${fmt(end, 1)} now (${signed(end - pre, 1)}). ` +
+      `The path is the in-season model's day-to-day move, aligned to end at today's daily re-simulation (record so far + simulated rest of season); ` +
+      `the shaded band is the preseason 10–90% range, the ticks on the last day today's.`;
+  }
+  function tsSchedule(o, X) {
+    const n = X.n, R = X.R;
+    const stat = (k, v, sub) => `<div class="ts-kpi"><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`;
+    const proj = o.w + o.xLeft;
+    return `<div class="panel"><h3 class="panel-title">Strength of schedule <span class="panel-hint">opponents rated by their current net</span></h3>
+      <div class="ts-kpis ts-kpis-in">
+        ${stat("Remaining SOS", o.sosLeft != null ? signed(o.sosLeft, 2) : "–", `${rankTag(R.sosLeft[o.team], n)} hardest · ${o.left.length} games left`)}
+        ${stat("Avg win prob left", o.pLeft != null ? Math.round(o.pLeft * 100) + "%" : "–", `${rankTag(R.pLeft[o.team], n)} lowest in the league`)}
+        ${stat("Played SOS", o.sosPlayed != null ? signed(o.sosPlayed, 2) : "–", `${rankTag(R.sosPlayed[o.team], n)} hardest so far`)}
+        ${stat("Game-by-game wins", proj.toFixed(1), `${o.w} so far + ${o.xLeft.toFixed(1)} from the remaining win probs`)}
+      </div>
+      <p class="result-note">Remaining SOS = average current net rating of the opponents still to play (higher = harder; rank 1st = toughest). Avg win prob folds in this team's own strength and home court. ` +
+      `Game-by-game wins sums the per-game model probabilities; the headline projection comes from the full re-simulation.</p></div>
+      <div class="panel"><h3 class="panel-title">Results <span class="panel-hint">${o.w}–${o.l} · tap a game for the match page</span></h3>${tsResultsTable(o.played, X)}
+        <p class="result-note">Model = pre-game win probability for ${o.team}. Upset = won as the underdog or lost as the favourite. Best player = highest game rating on each side (0–10 lineup-impact scale, 6.6 = average game).</p></div>
+      <div class="panel"><h3 class="panel-title">Upcoming <span class="panel-hint">model win probability for ${o.team}</span></h3>${tsFixturesTable(o.left.slice(0, 15), X)}
+        ${o.left.length > 15 ? `<details class="ts-more"><summary>All ${o.left.length} remaining games</summary>${tsFixturesTable(o.left.slice(15), X)}</details>` : ""}</div>`;
+  }
+  const TS_COLS = [
+    { key: "player", label: "Player", text: true, cell: (p) => `<span class="namecell">${p.player}</span>${p._tsInj ? ` <span class="ts-inj" title="${(p._tsInj.cbs || p._tsInj.espn)[0]}">${/game time|day-to-day|questionable|probable/i.test((p._tsInj.cbs || p._tsInj.espn)[0] || "") ? "GTD" : "OUT"}</span>` : ""}` },
+    { key: "age", label: "Age", cell: (p) => p.age != null ? Math.floor(p.age) : "—" },
+    { key: "grade", label: "Grade", text: true, cell: (p) => p.grade != null ? `<span class="grade grade-${(p.gradeLetter || "").replace("+", "p").replace("-", "m")}">${p.gradeLetter} <small>${p.grade}</small></span>` : "—" },
+    { key: "_lgp", label: "GP", cell: (p) => p._lgp != null ? p._lgp : "—" },
+    { key: "_lmin", label: "Min", cell: (p) => p._lmin != null ? p._lmin : "—" },
+    { key: "_lmpg", label: "MPG", cell: (p) => n1(p._lmpg) },
+    { key: "projMin", label: "Proj min", cell: (p) => p.projMin ? `<span title="${Math.round(100 * p._tsShare)}% of the team's projected minutes">${p.projMin.toLocaleString()} <small class="muted">${Math.round(100 * p._tsShare)}%</small></span>` : "—" },
+    { key: "_lnow", label: "BOOKER now", cell: (p) => p._lnow == null ? "—" : `<b class="${p._lnow >= 0 ? "pos" : "neg"}" title="preseason ${signed(p._lpre, 1)}">${signed(p._lnow, 1)}</b>` },
+    { key: "_ldelta", label: "Δ prior", cell: (p) => p._ldelta == null ? "—" : sgn(p._ldelta, 2) },
+    { key: "_lwaa", label: "WAA", cell: (p) => p._lwaa == null ? "—" : sgn(p._lwaa, 2) },
+    { key: "_tsVs", label: "vs exp", cell: (p) => p._tsVs == null ? "—" : `<span class="${p._tsVs >= 0 ? "pos" : "neg"} ${Math.abs(p._tsVs) >= 0.15 ? "ts-hot" : ""}" title="WAA so far minus preseason BOOKER x expected minutes so far">${signed(p._tsVs, 2)}</span>` },
+    { key: "_pwaa", label: "WAA 82g", cell: (p) => p._pwaa == null ? "—" : sgn(p._pwaa, 1) },
+    { key: "_lpm", label: "Real +/-", cell: (p) => p._lpm == null ? "—" : sgn(p._lpm, 1) },
+    { key: "_lpts", label: "PTS", cell: (p) => n1(p._lpts) },
+    { key: "_lreb", label: "REB", cell: (p) => n1(p._lreb) },
+    { key: "_last", label: "AST", cell: (p) => n1(p._last) },
+    { key: "_lgr", label: "Rtg", cell: (p) => p._lgr != null ? rbadge(p._lgr) : "—" },
+    { key: "marketAav2026", label: "Salary", cell: (p) => p.marketAav2026 != null ? money(p.marketAav2026) : "—" },
+    { key: "trueValue", label: "True Value", cell: (p) => p.trueValue != null ? money(p.trueValue) : "—" },
+    { key: "surplus", label: "Surplus", cell: (p) => p.surplus != null ? `<span class="${p.surplus >= 0 ? "pos" : "neg"}">${money(p.surplus)}</span>` : "—" },
+  ];
+  function tsRoster(o, X) {
+    const { key, dir } = TS.sort, col = TS_COLS.find((c) => c.key === key) || {};
+    const val = (p) => p[key];
+    const rows = o.rows.slice().sort((a, b) => {
+      const x = val(a), y = val(b);
+      if (x == null && y == null) return (b.projMin || 0) - (a.projMin || 0) || (b._lmin || 0) - (a._lmin || 0);
+      if (x == null) return 1; if (y == null) return -1;
+      return dir * (col.text ? String(x).localeCompare(String(y)) : (x < y ? -1 : x > y ? 1 : 0));
+    });
+    const tot = (f) => o.rows.reduce((s, p) => s + (f(p) || 0), 0);
+    return `<div class="panel"><h3 class="panel-title">Roster and rotation <span class="panel-hint">${seasonLabel(X.S)} so far · tap a header to sort, a row for the player</span></h3>
+      <div class="table-scroll"><table class="grid ts-roster"><thead><tr>` +
+      TS_COLS.map((c) => `<th data-k="${c.key}" class="${c.text ? "col-text" : ""}">${c.label}${c.key === key ? `<span class="arrow">${dir < 0 ? "▼" : "▲"}</span>` : ""}</th>`).join("") +
+      `</tr></thead><tbody>` + rows.map((p) => `<tr class="clickable" data-pid="${p.pid}">` +
+        TS_COLS.map((c) => `<td class="${c.text ? "col-text" : ""}">${c.cell(p)}</td>`).join("") + `</tr>`).join("") +
+      `<tr class="ts-tot"><td class="col-text"><b>Team</b></td><td></td><td></td><td></td><td>${tot((p) => p._lmin)}</td><td></td><td>${Math.round(tot((p) => p.projMin)).toLocaleString()}</td><td></td><td></td>` +
+      `<td>${sgn(tot((p) => p._lwaa), 2)}</td><td>${sgn(tot((p) => p._tsVs), 2)}</td><td>${sgn(tot((p) => p._pwaa), 1)}</td><td></td><td></td><td></td><td></td><td></td>` +
+      `<td>${money(o.payroll)}</td><td>${money(o.tv)}</td><td>${money(o.surplus)}</td></tr></tbody></table></div>
+      <p class="result-note">BOOKER now = preseason BOOKER + the in-season filter's move (Δ prior). WAA = wins above average so far; vs exp = WAA so far minus what the preseason rating × projected minutes expected by now (bold = carrying / lagging by 0.15+ wins);
+      WAA 82g = so far + BOOKER now × the minutes still to come. Proj min = projected season minutes (share of the team's). Real +/- = on-court net per 100 (descriptive). Rtg = average game rating.
+      Grade = sticky age-curved player grade. Salary = current AAV; True Value = skill-based fair AAV. OUT/GTD tags: CBS/ESPN injury feeds (see Injuries).</p></div>`;
+  }
+  function tsBar(label, v, rank, n, sub, valTxt) {
+    const pc = rank != null ? 100 * (n - rank) / Math.max(1, n - 1) : 50;
+    return `<div class="ts-bar"><span class="ts-bar-l">${label}${sub ? `<small>${sub}</small>` : ""}</span>
+      <span class="fp-track"><span class="fp-fill" style="width:${Math.max(2, Math.min(100, v))}%;background:${pctColor(pc)}"></span><span class="ts-bar-mid"></span></span>
+      <span class="ts-bar-v">${valTxt != null ? valTxt : Math.round(v)}</span>${rankTag(rank, n)}</div>`;
+  }
+  function tsStrengths(o, X) {
+    const n = X.n, R = X.R, t = o.team;
+    const avgO = X.lgAvg((z) => z.offPre), avgD = X.lgAvg((z) => z.defPre);
+    const od = (k, pre, now, rp, rn, avg) => `<div class="ts-kpi"><div class="k">${k}</div><div class="v">${signed(now, 1)} ${rankTag(rn, n)}</div>
+      <div class="s">preseason ${signed(pre, 1)} (${ordinal(rp)}) · league avg ${signed(avg, 1)}</div></div>`;
+    const skills = TS_SKILLS.filter((k) => o.skills[k]);
+    const axes = Object.keys(o.axes);
+    const bal = `<div id="ts-balance"></div>`;
+    const html = `<div class="panel"><h3 class="panel-title">Offense vs defense <span class="panel-hint">minutes-weighted BOOKER, points per 100 vs average</span></h3>
+        <div class="ts-kpis ts-kpis-in">
+          ${od("Offense", o.offPre, o.offNow, R.offPre[t], R.offNow[t], avgO)}
+          ${od("Defense", o.defPre, o.defNow, R.defPre[t], R.defNow[t], avgD)}
+          <div class="ts-kpi"><div class="k">Top contributors</div><div class="s ts-contrib">${o.tp.slice().sort((a, b) => b.impactTotal * b.minutes - a.impactTotal * a.minutes).slice(0, 4)
+            .map((p) => `${lastName(p.player)} <b class="${p.impactTotal >= 0 ? "pos" : "neg"}">${signed(p.impactTotal * p.minutes / (((D.trade && D.trade.teamBudget) || 19680) / 5), 1)}</b>`).join(" · ")}</div></div>
+        </div>
+        <p class="result-note">Each player's offensive and defensive BOOKER × his share of the projected rotation minutes (the same build as the team net in the trade machine); "now" adds the in-season filter's offense/defense moves since opening night. Rank 1st = best.</p></div>
+      <div class="panel-row">
+        <div class="panel"><h3 class="panel-title">Skill profile <span class="panel-hint">minutes-weighted player percentiles · rank vs 30 teams</span></h3>
+          ${skills.map((k) => tsBar(o.skills[k].label, o.skills[k].val, R.skill[k][t], n)).join("")}
+          <p class="result-note">Bar = rotation's average percentile (projected minutes); colour and tag = league rank. Projected skill percentiles from the player cards.</p></div>
+        <div class="panel"><h3 class="panel-title">Style and fit <span class="panel-hint">Basketball Bible dimensions</span></h3>
+          ${o.fit ? o.fit.map((d) => tsBar(d.name, d.val, R.fit[d.name][t], n, d.desc)).join("") : `<p class="result-note">Not enough style data.</p>`}
+          ${axes.length ? `<div class="fp-sub">Style axes</div>` + axes.map((a) => tsBar(a, o.axes[a], R.axis[a][t], n)).join("") : ""}
+          <p class="result-note">Latest real-season DNA style axes, weighted by projected minutes. Descriptive: style mix was not predictive of results in our tests; the win projections are talent-based.</p></div>
+      </div>
+      <div class="panel"><h3 class="panel-title">Lineup balance <span class="panel-hint">projected starting five · descriptive check, not part of the model</span></h3>${bal}</div>`;
+    setTimeout(() => {
+      const box = $("#ts-balance"); if (!box) return;
+      const out = new Set(o.inj.filter((x) => !x.gtd && (x.gm == null || x.gm > 0)).map((x) => x.p.pid));
+      renderLineupBalance(o.tp.filter((p) => !out.has(p.pid)).map((p) => ({ pid: p.pid, player: p.player, minutes: p.minutes })), box);
+      const sk = o.tp.filter((p) => out.has(p.pid)).slice(0, 5);
+      if (sk.length) box.insertAdjacentHTML("afterbegin", `<p class="result-note">Healthy five: skips ${sk.map((p) => p.player).join(", ")} (injured).</p>`);
+    }, 0);
+    return html;
+  }
+  function tsValue(o, X) {
+    const n = X.n, R = X.R, t = o.team, cap = (D.trade && D.trade.capRules) || {};
+    const paid = o.rows.filter((p) => p.surplus != null);
+    const best = paid.slice().sort((a, b) => b.surplus - a.surplus).slice(0, 4);
+    const worst = paid.slice().sort((a, b) => a.surplus - b.surplus).slice(0, 4);
+    const li = (p) => `<div class="rl-row" data-pid="${p.pid}"><span class="nm">${p.player}</span>
+      <span class="mn">${money(p.marketAav2026)} paid · worth ${money(p.trueValue)}</span><b class="${p.surplus >= 0 ? "pos" : "neg"}">${money(p.surplus)}</b></div>`;
+    const lines = [["Cap", cap.cap], ["Tax", cap.tax], ["1st apron", cap.apron1], ["2nd apron", cap.apron2]].filter((x) => x[1]).sort((a, b) => a[1] - b[1]);
+    const mx = Math.max(o.payroll, ...lines.map((x) => x[1])) * 1.05;
+    const status = !cap.cap ? "" : o.payroll >= (cap.apron2 || 1e12) ? "over the 2nd apron" : o.payroll >= (cap.apron1 || 1e12) ? "over the 1st apron"
+      : o.payroll >= (cap.tax || 1e12) ? "in the tax" : o.payroll >= cap.cap ? "over the cap, under the tax" : "under the cap";
+    const avgPay = X.lgAvg((z) => z.payroll || null);
+    return `<div class="panel"><h3 class="panel-title">Payroll <span class="panel-hint">sum of current AAVs on the roster</span></h3>
+      <div class="ts-kpis ts-kpis-in">
+        <div class="ts-kpi"><div class="k">Payroll</div><div class="v">${money(o.payroll)}</div><div class="s">${rankTag(R.payroll[t], n)} highest · ${status}</div></div>
+        <div class="ts-kpi"><div class="k">True Value</div><div class="v">${money(o.tv)}</div><div class="s">skill-based fair pay for this roster</div></div>
+        <div class="ts-kpi"><div class="k">Total surplus</div><div class="v ${o.surplus >= 0 ? "pos" : "neg"}">${money(o.surplus)}</div><div class="s">${rankTag(R.surplus[t], n)} in the league</div></div>
+      </div>
+      ${lines.length ? `<div class="ts-cap"><div class="ts-cap-bar" style="width:${(100 * o.payroll / mx).toFixed(1)}%"></div>` +
+        lines.map(([k, v]) => `<span class="ts-cap-line" style="left:${(100 * v / mx).toFixed(1)}%" title="${k} ${money(v)}"><em>${k}</em></span>`).join("") + `</div>` : ""}
+      <p class="result-note">${o.nPaid} contracts. League average payroll ${money(avgPay)}. Cap lines from the trade machine's cap rules (${cap.targetYear ? seasonLabel(cap.targetYear) + " figures" : ""}); AAV, not this season's cap hit, so treat the apron status as approximate.</p></div>
+      <div class="panel-row">
+        <div class="panel"><h3 class="panel-title">Best-value contracts</h3><div class="rating-list">${best.map(li).join("")}</div></div>
+        <div class="panel"><h3 class="panel-title">Worst-value contracts</h3><div class="rating-list">${worst.map(li).join("")}</div></div>
+      </div>
+      <p class="result-note">Surplus = True Value (skill-based fair AAV, market age penalty removed) minus AAV paid.</p>`;
+  }
+  function tsInjuries(o, X) {
+    if (!o.inj.length) return `<div class="panel"><p class="result-note">No one on the injury report${D.fantasy && D.fantasy.injCbsAsOf ? ` (CBS, as of ${D.fantasy.injCbsAsOf})` : ""}.</p></div>`;
+    return `<div class="panel"><h3 class="panel-title">Injury report <span class="panel-hint">${D.fantasy && D.fantasy.injCbsAsOf ? `CBS as of ${D.fantasy.injCbsAsOf}` : ""}</span></h3>
+      <div class="ts-kpis ts-kpis-in">
+        <div class="ts-kpi"><div class="k">Rotation minutes out</div><div class="v">${Math.round(o.injShare * 100)}%</div><div class="s">of projected minutes (excl. game-time decisions)</div></div>
+        <div class="ts-kpi"><div class="k">Wins at stake</div><div class="v">${o.injWins.toFixed(1)}</div><div class="s">${rankTag(X.R.injWins[o.team], X.n)} most in the league</div></div>
+      </div>
+      <div class="table-scroll"><table class="grid"><thead><tr><th class="col-text">Player</th><th class="col-text">Status</th><th class="col-text">Injury</th><th class="col-text">Return</th>
+        <th title="team games before the expected return">Games out</th><th title="projected minutes those games">Min lost</th><th title="BOOKER now vs replacement level x minutes lost">Wins</th><th>BOOKER</th><th class="col-text">Updated</th></tr></thead><tbody>` +
+      o.inj.map((x) => `<tr class="clickable" data-pid="${x.p.pid}"><td class="col-text">${x.p.player}</td>
+        <td class="col-text"><span class="ts-inj ${x.gtd ? "gtd" : ""}">${x.gtd ? "GTD" : "OUT"}</span> <small>${x.status || ""}</small></td>
+        <td class="col-text">${x.what || "—"}</td><td class="col-text">${x.outS ? "season" : x.ret ? dShort(x.ret) : "—"}</td>
+        <td>${x.gm != null ? x.gm : "?"}</td><td>${x.minLost != null ? Math.round(x.minLost) : "—"}</td>
+        <td>${x.wins != null && x.gm ? sgn(-x.wins, 2) : "—"}</td><td>${x.p._lnow != null ? signed(x.p._lnow, 1) : "—"}</td>
+        <td class="col-text"><small>${x.upd || ""}${x.espn ? ` · ESPN: ${x.espn[0]}` : ""}</small></td></tr>`).join("") +
+      `</tbody></table></div>
+      <p class="result-note">Games out = this team's games before the CBS expected-return date. Min lost = those games × his projected minutes per team game.
+      Wins = KPM × minutes lost × (BOOKER now − replacement level ${signed((D.trade && D.trade.replacementImpact) || -2.5, 1)}): a rough cost if a replacement-level player absorbs the minutes. The daily re-simulation already uses the minutes model's injury blend.</p></div>`;
   }
   $("#fm-team-body").addEventListener("click", (e) => {
-    const r = e.target.closest(".rl-row"); if (r) { openPlayer(+r.dataset.pid); return; }
-    const m = e.target.closest(".match-row"); if (m) openMatch(+m.dataset.gi);
+    const th = e.target.closest(".ts-roster thead th");
+    if (th) { const k = th.dataset.k; TS.sort = { key: k, dir: TS.sort.key === k ? -TS.sort.dir : (k === "player" ? 1 : -1) }; renderTeamTab(); return; }
+    if (e.target.closest("summary")) return;
+    const r = e.target.closest("[data-pid]"); if (r) { openPlayer(+r.dataset.pid); return; }
+    const m = e.target.closest("[data-gi]"); if (m) openMatch(+m.dataset.gi);
   });
   $("#team-back").addEventListener("click", () => routeView("teams"));
 
