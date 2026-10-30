@@ -88,11 +88,15 @@
     "creation", "foul_draw", "ball_security", "rebounding", "steals", "rim_protect",
     "discipline", "rim_contest", "perimeter_contest", "rim_deterrence", "make_limiting",
     "shot_difficulty", "usage"];
-  function profileSeasonFor(pid) {
-    const ss = D.players.filter((p) => p.pid === pid).sort((a, b) => a.season - b.season);
+  // the comparison player's row for the SAME season as the one being viewed (e.g. both
+  // 2026-27); if he has no profile that season, his latest REAL season with one
+  function profileSeasonFor(pid, season) {
+    const ss = D.players.filter((p) => p.pid === pid && hasSkills(p)).sort((a, b) => a.season - b.season);
     if (!ss.length) return null;
+    const same = season != null && ss.find((s) => s.season === season);
+    if (same) return same;
     const rev = [...ss].reverse();
-    return rev.find((s) => hasSkills(s) && s.skills.playmaking) || rev.find((s) => hasSkills(s)) || ss[ss.length - 1];
+    return rev.find((s) => !s.predictive && s.skills.playmaking) || rev.find((s) => !s.predictive) || rev[0];
   }
   // shared searchable player-name index (compare box + trajectory adder)
   let _cmpByName = null;
@@ -122,7 +126,7 @@
         if (!q || !curProfRow) { renderSkillProfile(curProfRow); return; }
         const bpid = _cmpByName[q];
         if (bpid == null) return;                       // keep typing
-        const rowB = profileSeasonFor(bpid);
+        const rowB = profileSeasonFor(bpid, curProfRow.season);
         rowB ? renderCompareProfile(curProfRow, rowB) : renderSkillProfile(curProfRow);
       };
       sel.addEventListener("change", go);
