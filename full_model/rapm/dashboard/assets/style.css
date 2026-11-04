@@ -728,3 +728,13 @@ table.grid.ts-roster tbody td,table.grid.ts-roster thead th{padding-left:7px; pa
   #view-team .rl-row .nm{min-width:0}
   .ts-cap-line em{font-size:9.5px}
 }
+
+/* ===== 538 details ===== */
+.ab-tag{font-size:12px; color:var(--muted); letter-spacing:0}
+.heat{display:block; text-align:center; padding:3px 0; font-family:var(--mono); font-size:12px}
+.st-row .heat{margin:-4px 0}
+.more-grid{display:block; columns:2; column-gap:40px; max-width:620px}
+.more-item{display:block; width:100%; border:0 !important; border-bottom:1px solid var(--rule) !important; padding:10px 0; break-inside:avoid}
+.more-item b{font-size:15px}
+.more-item:hover b{color:var(--accent)}
+@media (max-width:640px){ .more-grid{columns:1} }

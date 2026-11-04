@@ -11,7 +11,7 @@
 <header class="appbar">
   <div class="appbar-inner">
     <span class="ab-logo" title="Bayesian Optimized On-court Kalman-Estimated Rating">BOOKER</span>
-    <span class="ab-tag">Bayesian Optimized On-court Kalman-Estimated Rating</span>
+    <span class="ab-tag"></span>
     <div class="ab-search">
       <input id="ab-search" list="cmp-datalist" type="search" placeholder="Search players…" autocomplete="off" />
     </div>
@@ -70,7 +70,7 @@
   <section id="view-more" class="view" hidden>
     <h2 class="page-head">More</h2>
     <div class="more-grid" id="fm-more"></div>
-    <footer class="foot"><span id="foot-note"></span></footer>
+    <span id="foot-note" hidden></span>
   </section>
   <!-- PLAYERS (leaderboard) ---------------------------------------------- -->
   <section id="view-leaderboard" class="view" hidden>
@@ -108,16 +108,16 @@
     <button class="back" id="player-back">&larr; Back</button>
     <div class="player-head" id="player-head"></div>
     <div class="panel" id="player-live-panel" hidden>
-      <h3 class="panel-title"><span id="player-live-title">BOOKER this season, game by game</span> <span class="panel-hint">line = his BOOKER after each game (band = ±1 sd), dots = that game's rating (0–10, right axis), dashed = pre-season prior</span></h3>
+      <h3 class="panel-title"><span id="player-live-title">BOOKER this season, game by game</span></h3>
       <div class="chart-box" style="height:280px"><canvas id="player-live-chart"></canvas></div>
       <p class="result-note" id="player-live-note"></p>
     </div>
     <div class="panel" id="player-matches-panel" hidden>
-      <h3 class="panel-title">Match ratings <span class="panel-hint">per-game impact on the FotMob 0–10 scale — what his lineups did beyond what the other nine predict</span></h3>
+      <h3 class="panel-title">Match ratings <span class="panel-hint">0–10 · 6.6 = average</span></h3>
       <div class="pm-strip" id="player-matches"></div>
     </div>
     <div class="panel" id="player-po-panel" hidden>
-      <h3 class="panel-title">Playoffs vs regular season <span class="panel-hint">career per-game lineup impact, 2018–2026 — opponent-adjusted, so "playoffs are harder" doesn't count against him</span></h3>
+      <h3 class="panel-title">Playoffs vs regular season <span class="panel-hint">opponent-adjusted</span></h3>
       <div id="player-po"></div>
     </div>
     <div class="breakdown-grid">
@@ -135,11 +135,11 @@
       </div>
     </div>
     <div class="panel" id="comps-panel" hidden>
-      <h3 class="panel-title">Player DNA <span class="panel-hint">continuous style profile (skills · size · usage · teammates) + nearest comparables</span></h3>
+      <h3 class="panel-title">Player DNA</h3>
       <div id="player-comps"></div>
     </div>
     <div class="panel" id="bestfit-panel" hidden>
-      <h3 class="panel-title">Where he'd fit best <span class="panel-hint">teams he'd lift most (title-odds), with the usage a proper role would give him</span></h3>
+      <h3 class="panel-title">Where he'd fit best</h3>
       <div id="bestfit"></div>
     </div>
     <div class="panel">
@@ -147,7 +147,7 @@
       <div class="chart-box"><canvas id="player-chart"></canvas></div>
     </div>
     <div class="panel" id="skill-traj-panel">
-      <h3 class="panel-title">Skill trajectory <span class="panel-hint">percentile vs league, by season</span></h3>
+      <h3 class="panel-title">Skill trajectory</h3>
       <div class="chart-box"><canvas id="skill-traj-chart"></canvas></div>
     </div>
     <div class="panel">
@@ -157,7 +157,7 @@
       </div>
     </div>
     <div class="panel" id="player-xva-panel" hidden>
-      <h3 class="panel-title">Actual vs expected <span class="panel-hint">expected = pre-season projection from earlier seasons only</span></h3>
+      <h3 class="panel-title">Actual vs expected <span class="panel-hint">expected = preseason projection</span></h3>
       <div class="table-scroll">
         <table class="grid" id="player-xva"><thead></thead><tbody></tbody></table>
       </div>
@@ -302,18 +302,17 @@
       <div class="ctrl"><label>&nbsp;</label><button type="button" class="btn" id="ll-reset">Reset to actual</button></div>
     </div>
     <div class="panel-row">
-      <div class="panel"><h3 class="panel-title">Rotation <span class="panel-hint">set each player's minutes; 0 benches him</span></h3>
+      <div class="panel"><h3 class="panel-title">Rotation</h3>
         <div id="ll-roster"></div></div>
       <div class="panel"><h3 class="panel-title">Projection</h3><div id="ll-out"></div></div>
     </div>
-    <div class="panel" id="ll-balance-panel"><h3 class="panel-title">Lineup balance <span class="panel-hint">descriptive check, not part of the model</span></h3>
+    <div class="panel" id="ll-balance-panel"><h3 class="panel-title">Lineup balance <span class="panel-hint">descriptive</span></h3>
       <div id="ll-balance"></div></div>
   </section>
 
   <!-- TRAJECTORY ------------------------------------------------------- -->
   <section id="view-trajectory" class="view" hidden>
     <h2 class="page-head">Career Trajectory</h2>
-    <p class="lede">BOOKER score over a career — rating updated as each season's evidence accumulates — with forward projections. Add players to compare.</p>
     <div class="controls">
       <div class="ctrl grow"><label for="tj-add">Add player</label>
         <input id="tj-add" list="cmp-datalist" type="search" placeholder="type a name…" autocomplete="off" /></div>
@@ -332,7 +331,7 @@
       <p class="result-note" id="tj-note"></p>
     </div>
     <div class="panel" id="tj-verdict-panel" hidden>
-      <h3 class="panel-title">Decision read <span class="panel-hint">projected value over the window</span></h3>
+      <h3 class="panel-title">Decision read</h3>
       <div id="tj-verdict"></div>
     </div>
   </section>
@@ -340,24 +339,15 @@
   <!-- DRAFT ------------------------------------------------------------ -->
   <section id="view-draft" class="view" hidden>
     <h2 class="page-head">Draft</h2>
-    <p class="note">Every pick scored by what he gave his team over the years it controls him, against what that draft slot usually produces.</p>
     <div class="controls"><label>Window <select id="dr-win">
       <option value="7">7 seasons: team control (rookie deal + restricted FA)</option>
       <option value="4">4 seasons: rookie-scale contract</option></select></label></div>
     <details class="dr-how"><summary>How picks are scored</summary>
-    <p class="note">Value = wins above replacement over a pick's first N NBA seasons (BOOKER): 7 by default, the years a
-      team can keep a player it wants (four on the rookie scale, then restricted free agency lets it match any offer);
-      switch to 4 for the rookie contract alone. Value is on-court wins, not net of salary. Replacement level is
-      measured: fringe players (under 500 minutes) produce about -3.9 points per 100 below average when
-      they play competitive minutes. A season is never negative: any minutes played count as at least slightly above replacement (the team chose
-      him over a free alternative), and a player who never plays is worth zero. Surplus = value minus
-      what that slot typically produces; the expected value falls with every pick, so a miss at #19
-      costs far more than a miss at #55. Credit goes to the team the player debuted with
-      (draft-night trades followed) and to the executive in charge on draft night. Recent classes
-      finish their window with BOOKER projections, marked <i>proj</i>; projected seasons beyond next year are scaled
-      down by the league attrition measured on past classes (players who leave the league count as 0), and seasons
-      past the projection horizon carry the last projection forward with the same decay. This year's rookies are <i>pending</i>
-      until their window starts.</p></details>
+    <ul class="note">
+      <li>Value = wins above replacement over the first N seasons (7 = team control, 4 = rookie deal)</li>
+      <li>Surplus = value &minus; what the slot usually produces</li>
+      <li><i>proj</i> = window finished with BOOKER projections</li>
+    </ul></details>
     <h3 class="sub-head">Draft classes</h3>
     <div class="controls">
       <label>Class <select id="dr-year"></select></label>
@@ -366,9 +356,8 @@
       <label class="grow">Search <input id="dr-q" type="search" placeholder="player, college or GM" autocomplete="off" /></label>
     </div>
     <div class="dr-summary" id="dr-summary"></div>
-    <div class="panel dr-chart-panel"><h3 class="panel-title">Value by pick <span class="panel-hint">each dot is a pick (click to open); the line is what that slot typically produces</span></h3>
+    <div class="panel dr-chart-panel"><h3 class="panel-title">Value by pick</h3>
       <div class="chart-box" style="height:300px"><canvas id="dr-chart"></canvas></div></div>
-    <p class="result-note">Click any column header to sort.</p>
     <div class="table-scroll"><table class="grid sortable" id="dr-class"><thead></thead><tbody></tbody></table></div>
     <h3 class="sub-head">Drafting skill</h3>
     <div class="controls">
@@ -425,7 +414,6 @@
       <div class="panel">
         <h3 class="panel-title">Uncertainty narrows with minutes</h3>
         <div class="chart-box"><canvas id="diag-sd-chart"></canvas></div>
-        <p class="result-note">Mean posterior SD of the offensive/defensive rating, by minutes played. More possessions &rarr; tighter credible intervals.</p>
       </div>
       <div class="panel">
         <h3 class="panel-title">Out-of-sample backtest</h3>
@@ -437,7 +425,7 @@
       <div class="panel">
         <h3 class="panel-title">True Value model <span class="panel-hint" id="diag-tv-eq"></span></h3>
         <div class="chart-box"><canvas id="diag-fa-chart"></canvas></div>
-        <p class="result-note">Every free-agent signing: BOOKER score the season before free agency vs the AAV they signed for (2026$). The fit (age term zeroed) is True Value.</p>
+        <p class="result-note">Dot = free-agent signing (2026$) · line = True Value</p>
       </div>
       <div class="panel">
         <h3 class="panel-title">Credible intervals — top players</h3>
@@ -451,7 +439,6 @@
     <div class="prose" id="method-body"></div>
   </section>
 </main>
-<footer class="site-foot" id="site-foot"></footer>
 
 <script src="assets/chart.umd.js"></script>
 <script src="data/data.js"></script>

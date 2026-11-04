@@ -443,10 +443,7 @@
     const locked = S.picks.length > 0 || !!S.espn;
     $("#fx-body").innerHTML = `
       <div class="controls fx-imp-box"><label class="btn fx-imp">Import ESPN league<input type="file" class="fx-espn-file" accept=".json,application/json" hidden></label>
-        <span class="muted">Load a file from <code>data_ingest/fetch_espn_league.py</code> to run your real ESPN league here (stays in this browser only).</span></div>
-      <p class="note">Head-to-head categories: ${CATS.map((c) => CAT_LABEL[c]).join(", ")}. Projections are BOOKER's
-        2026-27 per-game lines (Marcel-weighted three-season rates, regressed by stat, aged; projected minutes and games
-        from the minutes model). Rookies without NBA stats carry a position-average placeholder line (marked R).</p>
+</div>
       <div class="controls">
         <label>Teams <select id="fx-teams" ${locked ? "disabled" : ""}>${[4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => `<option ${n === S.teams ? "selected" : ""}>${n}</option>`).join("")}</select></label>
         <label>Budget $ <input id="fx-budget" type="number" min="50" max="1000" value="${S.budget}" ${locked ? "disabled" : ""} style="width:70px"></label>
@@ -459,8 +456,7 @@
       <h3 class="sub-head">Teams</h3>
       <div class="controls fx-names">${Array.from({ length: S.teams }, (_, i) =>
         `<label><input type="radio" name="fx-my" value="${i}" ${i === S.my ? "checked" : ""}> <input class="fx-name" data-i="${i}" value="${esc(S.names[i])}" style="width:130px"></label>`).join("")}</div>
-      <p class="note muted">The selected radio button is your team (used for the "Fit $" column and your matchups).
-        Starting lineup: ${FX.SLOTS.join(", ")} (G = PG/SG, F = SF/PF, UTIL = any) plus bench; roster size counts active players, IR is extra and holds only players listed OUT.</p>
+      <p class="note muted">Selected = your team</p>
       <h3 class="sub-head">Punt categories (your valuations ignore them)</h3>
       <div class="controls">${CATS.map((c) => `<label><input type="checkbox" class="fx-punt" value="${c}" ${S.punt.includes(c) ? "checked" : ""}> ${CAT_LABEL[c]}</label>`).join("")}</div>
       ${S.espn ? `<p class="note">Imported ESPN league: teams, roster size (${S.roster} active), IR (${S.ir}) and the schedule come from ESPN.</p>` : `<div class="controls"><button class="btn" id="fx-start">${locked ? "Back to draft" : "Start draft"}</button>
@@ -531,10 +527,7 @@
     const onClock = S.mode === "snake" && !done ? snakeTeam() : null;
     const nom = board.nominee != null ? P[board.nominee] : null;
     $("#fx-body").innerHTML = `
-      <p class="note">${S.mode === "auction" ? `Live $ = value from the money and roster spots still left (inflation ${fmt(infl, 2)}x vs pre-draft).
-        Fit $ = your team's value, with categories you already have covered weighted down and your weak ones up${S.punt.length ? `; punting ${S.punt.map((c) => CAT_LABEL[c]).join(", ")}` : ""}.
-        Click a player to nominate, then record the winning team and price.`
-        : `Snake draft. Rankings use Live $ (scarcity-adjusted z); Fit $ weights your category needs. Click a player to draft him to the team on the clock.`}</p>
+      <p class="note">${S.mode === "auction" ? `Inflation ${fmt(infl, 2)}x · click to nominate` : `Click to draft`}</p>
       <div class="fx-teamstrip">${R.map((r, t) => `<div class="fx-team${t === S.my ? " me" : ""}${t === onClock ? " clock" : ""}"><b>${esc(S.names[t])}</b>
         <small>${S.mode === "auction" ? `$${S.budget - spent(t)} left, max bid $${maxBid(t)}` : ""} ${r.length}/${S.roster}</small></div>`).join("")}</div>
       ${done ? `<div class="controls"><b>Draft complete.</b> <button class="btn" id="fx-to-season">Start season</button></div>` : `
@@ -735,11 +728,7 @@
         <button class="btn" id="fx-sim" ${played || state === "final" ? "disabled" : ""}>Simulate week</button>
         <button class="link-btn" id="fx-simall">simulate rest of regular season</button>
         <button class="link-btn" id="fx-unsim" ${played && !played[0].r.real ? "" : "disabled"}>clear simulation</button></div>
-      <p class="note">${LAST ? `Real box scores through <b>${LAST}</b> (refreshed daily; odds recompute on every load): finished weeks are scored from real stats (with the rosters at the time they finished);
-        the live week adds real games so far to projections for the rest. ` : ""}Only starters' games count (10 slots: ${FX.SLOTS.join(", ")}; bench and IR don't score).
-        Projections count each starter's remaining team games times his projected availability; players listed OUT on the latest injury report get no games this week or next.
-        Other teams start their best lineup every day; yours follows the Lineup tab. Match odds: P(win 5+ of 8 categories, 4-4 = half) from the per-category odds.
-        Simulated weeks draw from the same distributions (category sd from per-game overdispersion).${bye.length ? ` Bye: ${bye.map((t) => esc(S.names[t])).join(", ")}.` : ""}</p>
+      <p class="note">${LAST ? `Real stats through <b>${LAST}</b>` : ""}${bye.length ? ` · bye: ${bye.map((t) => esc(S.names[t])).join(", ")}` : ""}</p>
       ${mm}
       <h3 class="sub-head">Standings (category wins)</h3>
       <div class="table-scroll"><table class="grid"><thead><tr><th>#</th><th class="col-text">Team</th><th>W</th><th>L</th><th>T</th><th>Pct</th><th>Matchups won</th></tr></thead><tbody>
@@ -851,10 +840,7 @@
         <label>Date <select id="fx-day">${days.map((x) => `<option value="${x}" ${x === d ? "selected" : ""}>${x}${x === TODAY ? " (today)" : ""} - ${PLAYS[x] ? PLAYS[x].size / 2 : 0} games</option>`).join("")}</select></label>
         <button class="link-btn" id="fx-dnext">next day</button>
         <label><input type="checkbox" id="fx-auto" ${S.autoMy ? "checked" : ""}> auto-start best lineup on days I haven't set</label></div>
-      <p class="note">${locked ? `<b>${d} is locked</b> (games played). ` : ""}Lineup for <b>${d}</b>: ${explicit ? "set by you" : S.autoMy ? "auto (best lineup)" : "carried forward from your last set lineup"}.
-        ${ng(cur)} of ${active(t).length} active players start with a game. Value = per-game category z (your punts and needs weighted), only on days his team plays.
-        Eligibility: ESPN fantasy positions where available; otherwise the listed position${flex() ? " plus adjacent (SG/SF wings, PF/C bigs)" : ""}; G = PG/SG, F = SF/PF, UTIL = anyone; unlisted rookies are UTIL only.
-        IR: ${irList(t).length}/${S.ir || 0} used; only players listed OUT (ESPN) or with a future return date / out for season (CBS${D_CBS_ASOF()}) can go on IR, and IR players don't count against the ${S.roster}-man roster.</p>
+      <p class="note">${locked ? `<b>Locked</b> · ` : ""}${ng(cur)} of ${active(t).length} start · IR ${irList(t).length}/${S.ir || 0}</p>
       <h3 class="sub-head">Suggested lineup for ${d} ${same ? `<span class="muted">your lineup already matches</span>` :
         `<span class="muted">starts ${ng(sug)} games (yours ${ng(cur)}), value ${fmt(val(sug), 1)} vs ${fmt(val(cur), 1)}</span>`}</h3>
       ${locked ? "" : `<div class="controls"><button class="btn" id="fx-apply" ${same && explicit ? "disabled" : ""}>Apply suggested lineup</button>
@@ -864,7 +850,7 @@
       <h3 class="sub-head">Your lineup for ${d}</h3>
       <div class="table-scroll"><table class="grid"><thead><tr><th>Slot</th><th class="col-text">Player</th><th class="col-text">Game / status</th><th>Value</th><th></th></tr></thead>
         <tbody>${starters}${bench}${ir}</tbody></table></div>
-      ${pr ? `<p class="result-note">Week ${ck} (${wk.start} to ${wk.end}) projections and live odds on the Season tab use these lineups day by day.</p>` : ""}`;
+      `;
     const re = () => { fresh(); renderLineup(); };
     $("#fx-day").onchange = (e) => { lsel.d = e.target.value; re(); };
     $("#fx-dprev").onclick = () => { const i = days.indexOf(d); if (i > 0) { lsel.d = days[i - 1]; re(); } };
@@ -1047,16 +1033,9 @@
         <td><button class="link-btn fx-load" data-j="${j}">load trade</button></td></tr>`;
     }).join("");
     $("#fx-body").innerHTML = `
-      <p class="note">Searches 1-for-1, 2-for-1, 1-for-2 and 2-for-2 swaps between ${esc(S.names[S.my])} and every other team
-        (pairs from each side's top 9; 2-for-2 from the top 7; IR players excluded). Each roster is scored as expected category wins per week against the rest of the
-        league over the next ${tradeCtx().days.length} game days, starting each day's best legal lineup by that team's own needs${S.punt.length ? ` (your punts, ${S.punt.map((c) => CAT_LABEL[c]).join(", ")}, ignored for you)` : ""}.
-        <b>Win-win</b>: both teams project to win more categories. <b>Win-lose they'd accept</b>: you gain at least 0.12 cats/wk, their category fit gets worse,
-        but they receive at least $2 more consensus value (pre-draft auction $ from equal-weight season z: how rankings and most managers price players), so it looks like a win to them.
-        Injured players' consensus value is scaled by the share of remaining games after their CBS return date (out for season = $0), and their games before it don't score.
-        Open roster spots are filled with the best free agent before and after, so a 2-for-1 isn't credited for a spot you could fill anyway.</p>
       <div class="conf-toggle fx-tf">${[["all", "All"], ["ww", "Win-win"], ["wl", "Win-lose they'd accept"]].map(([k, l]) =>
         `<button data-k="${k}" class="${k === tfilt ? "on" : ""}">${l}</button>`).join("")}</div>
-      <p class="result-note">Your current expectation: ${fmt(R.base, 2)} category wins/wk. Checked ${R.nEval.toLocaleString()} packages in ${fmt(R.ms, 0)} ms; ${R.out.length} qualify.</p>
+      <p class="result-note">Now: ${fmt(R.base, 2)} cat wins/wk · ${R.out.length} trades qualify</p>
       ${list.length ? `<div class="table-scroll"><table class="grid fx-trades"><thead><tr><th class="col-text">Type / partner</th><th class="col-text">Trade</th>
         <th>You &Delta; cats/wk</th><th>They &Delta; cats/wk</th><th class="col-text">Why they'd say yes</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
         : `<p class="note">No qualifying trades for this filter.</p>`}`;
@@ -1097,8 +1076,7 @@
       return `<div class="table-scroll"><table class="grid"><thead><tr><th class="col-text">Change in z</th>${CATS.map((c) => `<th>${CAT_LABEL[c]}</th>`).join("")}<th>Total</th>${cw ? "<th>Exp. cat wins/wk</th>" : ""}</tr></thead><tbody>
         <tr><td class="col-text">${esc(S.names[ta.a])}</td>${CATS.map((c) => zcell(inn[c] - out[c])).join("")}<td><b>${fmt(FX.zsum(inn, weights(ta.a)) - FX.zsum(out, weights(ta.a)), 2)}</b></td>${cw ? cwc(cw[0]) : ""}</tr>
         <tr><td class="col-text">${esc(S.names[ta.b])}</td>${CATS.map((c) => zcell(out[c] - inn[c])).join("")}<td><b>${fmt(FX.zsum(out, weights(ta.b)) - FX.zsum(inn, weights(ta.b)), 2)}</b></td>${cw ? cwc(cw[1]) : ""}</tr>
-        </tbody></table></div><p class="note muted">Totals use each team's need weights (and your punts for your team). Exp. cat wins/wk: the trade finder's
-        schedule-aware lineup model (over-limit rosters drop their lowest-value player; a freed spot is filled from free agents).</p>`;
+        </tbody></table></div>`;
     })();
     $("#fx-body").innerHTML = `
       <h3 class="sub-head">Category strength (sum of player z; rank in league)</h3>
@@ -1159,8 +1137,7 @@
 
   function renderData() {
     $("#fx-body").innerHTML = `
-      <p class="note">Your league is saved in this browser automatically. Copy the text below to back it up or move it
-        to another device; paste a saved league and press Load to restore it.</p>
+      <p class="note">Saved in this browser. Copy to back up; paste and Load to restore.</p>
       <textarea id="fx-json" rows="10" style="width:100%;font-family:var(--mono);font-size:12px">${esc(JSON.stringify(S))}</textarea>
       <div class="controls"><button class="btn" id="fx-load">Load</button>
         <button class="link-btn" id="fx-reset">reset league (delete everything)</button></div>

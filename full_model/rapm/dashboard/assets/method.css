@@ -9,21 +9,19 @@
 #view-method .mx-big b{color:var(--accent)}
 
 /* acronym */
-#view-method .mx-acro{list-style:none; padding:0; margin:14px 0 0; display:grid; gap:6px}
+#view-method .mx-acro{list-style:none; padding:0; margin:14px 0 0; display:flex; flex-wrap:wrap; gap:4px 18px}
 #view-method .mx-acro li{margin:0}
-#view-method .mx-acro-row{display:grid; grid-template-columns:34px 112px 1fr; gap:10px; align-items:baseline;
-  text-decoration:none; color:inherit; padding:8px 10px; background:var(--panel-2); border-left:3px solid var(--accent)}
-#view-method .mx-acro-row:hover{background:var(--rule)}
-#view-method .mx-letter{font-size:24px; font-weight:800; color:var(--accent); line-height:1}
-#view-method .mx-word{font-weight:700; color:var(--ink); font-size:14px}
-#view-method .mx-line{color:var(--ink-2); font-size:13px; line-height:1.4}
+#view-method .mx-acro-row{display:flex; align-items:baseline; text-decoration:none; color:inherit}
+#view-method .mx-letter{font-size:26px; font-weight:700; color:var(--accent); line-height:1}
+#view-method .mx-word{font-size:16px; color:var(--ink-2)}
+#view-method .mx-acro-row:hover .mx-word{color:var(--ink)}
 
 /* pipeline */
 #view-method .mx-pipe{list-style:none; padding:0; margin:8px 0 4px; display:grid;
   grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px; counter-reset:none}
 #view-method .mx-pipe li{margin:0}
-#view-method .mx-pipe a{display:flex; gap:8px; height:100%; box-sizing:border-box; padding:10px; text-decoration:none;
-  color:inherit; border:1px solid var(--rule); background:var(--paper)}
+#view-method .mx-pipe a{display:flex; gap:8px; align-items:center; height:100%; box-sizing:border-box; padding:8px 0; text-decoration:none;
+  color:inherit; border-top:2px solid var(--ink)}
 #view-method .mx-pipe a:hover{border-color:var(--rule-dk); background:var(--panel-2)}
 #view-method .mx-n{flex:0 0 22px; height:22px; line-height:22px; text-align:center; font-size:12px; font-weight:800;
   background:var(--ink); color:var(--panel)}
@@ -52,9 +50,9 @@
 
 /* scoreboard */
 #view-method .mx-board{display:grid; grid-template-columns:repeat(auto-fit, minmax(180px,1fr)); gap:8px; margin:10px 0 12px}
-#view-method .mx-card{border:1px solid var(--rule); background:var(--paper); padding:10px 12px}
+#view-method .mx-card{border-top:2px solid var(--ink); padding:8px 0}
 #view-method .mx-card .k{font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); font-weight:700}
-#view-method .mx-card .v{font-size:22px; font-weight:800; color:var(--ink); margin:4px 0 2px; font-variant-numeric:tabular-nums}
+#view-method .mx-card .v{font-size:22px; font-weight:700; font-family:var(--mono); color:var(--ink); margin:4px 0 2px; font-variant-numeric:tabular-nums}
 #view-method .mx-card .v small{font-size:12px; font-weight:400; color:var(--muted)}
 #view-method .mx-card .s{font-size:12px; color:var(--muted); line-height:1.35}
 

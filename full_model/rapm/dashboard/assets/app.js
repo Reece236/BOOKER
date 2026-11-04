@@ -565,15 +565,8 @@
       `<tr class="clickable" data-pid="${r.pid}" data-season="${r.season}">` +
       COLS.map((c) => `<td class="${c.text ? "col-text" : ""}">${c.cell(r)}</td>`).join("") +
       "</tr>").join("");
-    $("#lb-note").textContent = live
-      ? (liveMode === "pace"
-        ? `${rows.length.toLocaleString()} players. Likely full 82-game season: real totals so far plus the rest of the season, where per-game rates blend his ` +
-          `numbers with the pre-season expectation (weighted by games played, ${PACE_K} games of expectation), games left follow his expected availability, ` +
-          "and WAA adds BOOKER now \u00d7 the minutes still to come. Real +/- and FG% stay season-to-date."
-        : `${rows.length.toLocaleString()} players with real minutes (min. filter uses minutes played so far). ` +
-          "BOOKER now = pre-season prior + what the in-season filter has learned from real games; \u0394 vs prior is that move. Pick a later season for projections.")
-      : `${rows.length.toLocaleString()} player-seasons` +
-        (rows.length > 400 ? " \u00b7 top 400" : "");
+    $("#lb-note").textContent = `${rows.length.toLocaleString()} ${live ? "players" : "player-seasons"}` +
+      (rows.length > 400 ? " \u00b7 top 400" : "");
   }
   $("#lb-table thead").addEventListener("click", (e) => {
     const th = e.target.closest("th"); if (!th) return;
@@ -717,10 +710,10 @@
     }).filter(Boolean).sort((a, b) => b.score - a.score);
     const role = latest.role;
     const usageNote = role
-      ? ` A proper role uses him at ~${Math.round(role.optUsage)}% (now ${Math.round(role.usage)}%${role.misuse > 1.5 ? ", currently over-used" : role.misuse < -1.5 ? ", could handle more" : ""}).`
+      ? `Optimal usage ${Math.round(role.optUsage)}% (now ${Math.round(role.usage)}%)`
       : "";
     box.innerHTML =
-      `<p class="result-note">Teams whose rotation most needs what he brings (style complementarity) — where his game fits best.${usageNote}</p>` +
+      (usageNote ? `<p class="result-note">${usageNote.trim()}</p>` : "") +
       `<div class="bf-list">` + rows.slice(0, 6).map((r, i) =>
         `<div class="bf-row"><span class="bf-rank">${i + 1}</span>` +
         `<span class="bf-team"><span class="team-tag">${r.team}</span> ${teamName(r.team)}</span>` +
@@ -808,8 +801,7 @@
                   x: { type: "category", grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 10 } } } },
     });
     const last = line[line.length - 1], mv = last - line[0];
-    $("#player-live-note").textContent = `${L.traj.length} game${L.traj.length > 1 ? "s" : ""} played: ${signed(line[0], 1)} pre-season \u2192 ${signed(last, 1)} now ` +
-      `(${signed(mv, 2)}). Each game moves him in proportion to how surprising it was and how uncertain his rating still is, so early games move him most.`;
+    $("#player-live-note").textContent = `${signed(line[0], 1)} \u2192 ${signed(last, 1)} (${signed(mv, 2)})`;
   }
   window.openPlayer = (pid) => openPlayer(pid);      // used by explore.js / fantasy.js
   function openPlayer(pid) {
@@ -1142,12 +1134,7 @@
     const gm = D.gameMetrics || [];
     const pooled = gm.find((m) => m.label === "Pooled") || {};
     const hasMkt = pooled.marketLogloss != null;
-    $("#go-lede").textContent = hasMkt
-      ? "Lookback basis: the model knows who suited up each night (books knew the inactive list at tip) " +
-        "and weights them by projected minutes share, never the minutes they actually played. " +
-        "Scored against the closing line, vig removed, on the same games (2023-24 and 2024-25: consensus " +
-        "closing spread converted to a win probability; validated within .0004 log-loss of the moneyline on 2022-23)."
-      : "Pre-tip win probabilities vs outcomes; market lines unavailable for recent seasons.";
+    $("#go-lede").textContent = hasMkt ? "Pre-tip model vs the closing line, vig removed, same games." : "";
     const cards = [
       ["Model log-loss", fmt(pooled.modelLogloss, 4), "lower is better"],
       ["Model accuracy", pooled.modelAcc != null ? (pooled.modelAcc * 100).toFixed(1) + "%" : "\u2014", "straight-up picks"],
@@ -1458,26 +1445,26 @@
       why: alphas.length >= 2
         ? "Two-alpha: lineups with two high-usage players ran about 1 pt/100 below their combined ratings. One ball, one primary attacker (Bible: “stop the ball”; spacing, timing and movement over isolation)."
         : "No two-alpha overlap in the starting five. Bible: the ball-handler is the most dangerous player, and two of them share one ball.",
-      ev: "tested: ≈ −1.0 pts/100, negative in 7 of 7 seasons 2019–25 (t ≈ −2.2 to −2.5)", evc: "strong",
+      ev: "−1.0 pts/100 · 7 of 7 seasons", evc: "strong",
       extra: share > 0.005 ? `Rotation-wide: about ${Math.round(share * 100)}% of minutes would have 2+ high-usage players together if their minutes overlapped at random; staggering lowers this.` : "",
     });
     items.push({
       st: rims.length ? "ok" : "warn", name: "Rim protector",
       val: rims.length ? `${rims.length} (${lbNames(rims)})` : "none",
       why: "Bible: “protect the rim first”; the low man is the first line at the rim. One is enough; a second adds nothing measurable.",
-      ev: "tested: weak, +0.4 to +0.6 pts/100 for having one", evc: "weak",
+      ev: "+0.5 pts/100 · weak", evc: "weak",
     });
     items.push({
       st: shooters.length >= 3 ? "ok" : "warn", name: "Shooters",
       val: `${shooters.length} of 5 at ≥ ${LB_SHOOTER_PCT}th pct 3P`,
       why: "Bible: non-shooters shrink the floor and let help sit in the paint. Shown for context only.",
-      ev: "not predictive in our tests (shooter counts, creator × shooter)", evc: "null",
+      ev: "not predictive", evc: "null",
     });
     items.push({
       st: pms.length ? "ok" : "warn", name: "Ball-handling / playmaking",
       val: pms.length ? `${pms.length} (${lbNames(pms)})` : "none ≥ 70th pct",
       why: "Someone has to run offense against a set defense. Shown for context; a second creator is not a bonus.",
-      ev: "not predictive in our tests (second creator null)", evc: "null",
+      ev: "not predictive", evc: "null",
     });
     items.push({
       st: loose.length >= 2 ? "warn" : "ok", name: "Live-ball turnover risk",
@@ -1500,15 +1487,12 @@
     if (!b) { box.innerHTML = `<p class="result-note">Needs at least 5 players with minutes.</p>`; return; }
     const ICON = { ok: "✓", warn: "!", bad: "✕" };
     box.innerHTML =
-      `<p class="result-note">Projected starting five (top 5 in minutes): <b>${b.five.map((r) => r.player).join(", ")}</b>.`
-      + (b.known < 5 ? ` ${5 - b.known} without skill data.` : "") + `</p>`
+      `<p class="result-note"><b>${b.five.map((r) => r.player).join(", ")}</b></p>`
       + `<div class="lb-list">` + b.items.map((it) =>
         `<div class="lb-item lb-${it.st}"><span class="lb-ic" aria-hidden="true">${ICON[it.st]}</span>`
         + `<div class="lb-body"><div class="lb-head"><span class="lb-name">${it.name}</span><span class="lb-val">${it.val}</span></div>`
-        + `<div class="lb-why">${it.why}</div>`
-        + (it.extra ? `<div class="lb-why">${it.extra}</div>` : "")
         + `<div class="lb-ev lb-ev-${it.evc}">${it.ev}</div></div></div>`).join("") + `</div>`
-      + `<p class="result-note">Thresholds: USG ≥ ${LB_ALPHA_USG}% (latest season), 3P ≥ ${LB_SHOOTER_PCT}th pct, rim protection or rim deterrence ≥ ${LB_RIM_PCT}th, playmaking ≥ ${LB_PM_PCT}th, ball security ≤ ${LB_TOV_PCT}th, rebounding ≥ ${LB_REB_PCT}th. Descriptive. Nothing here changes the projected net, wins or title odds above.</p>`;
+;
   }
   // two-alpha conflict at the top of a rotation (top 6 by minutes -- starters plus the
   // first man off the bench all share heavy floor time) before/after a trade
@@ -1524,7 +1508,7 @@
   function tradeAlphaHtml(tags) {
     const list = tags.filter(Boolean);
     if (!list.length) return "";
-    const MSG = "Two high-usage creators: lineups with both have run ~1 pt/100 below their combined ratings (2019–25); descriptive, not in the win projection.";
+    const MSG = "−1 pt/100 when both play (2019–25)";
     return `<div class="lb-trade"><div class="fp-sub">Two-alpha check (top ${LB_TRADE_TOP} in minutes, USG ≥ ${LB_ALPHA_USG}%)</div>` + list.map((t) => {
       const nm = (arr) => arr.map((p) => p.player).join(" + ");
       if (t.kind === "new") return `<div class="lb-item lb-bad"><span class="lb-ic" aria-hidden="true">✕</span><div class="lb-body">`
@@ -1532,7 +1516,7 @@
         + `<div class="lb-why">${MSG}</div></div></div>`;
       if (t.kind === "removed") return `<div class="lb-item lb-ok"><span class="lb-ic" aria-hidden="true">✓</span><div class="lb-body">`
         + `<div class="lb-head"><span class="lb-name"><span class="team-tag">${t.team}</span> two-alpha removed</span><span class="lb-val">was ${nm(t.before)}</span></div>`
-        + `<div class="lb-why">This deal breaks up a pairing of high-usage creators at the top of the rotation. Lineups with both have run ~1 pt/100 below their combined ratings (2019–25); descriptive, not in the win projection.</div></div></div>`;
+        + `<div class="lb-why">${MSG}</div></div></div>`;
       return `<div class="lb-item lb-warn"><span class="lb-ic" aria-hidden="true">!</span><div class="lb-body">`
         + `<div class="lb-head"><span class="lb-name"><span class="team-tag">${t.team}</span> two-alpha unchanged</span><span class="lb-val">${nm(t.after)}</span></div>`
         + `<div class="lb-why">${MSG}</div></div></div>`;
@@ -1606,7 +1590,7 @@
   }
   function renderLineup() {
     if (!D.trade || !D.trade.teamNet) { $("#ll-lede").textContent = "Lineup data unavailable."; return; }
-    $("#ll-lede").textContent = `${seasonLabel(D.trade.season)} · build a rotation and see projected wins & championship odds. Add any player (or a free agent) for what-ifs.`;
+    $("#ll-lede").textContent = seasonLabel(D.trade.season);
     const teams = Object.keys(D.trade.teamNet).sort();
     const sel = $("#ll-team");
     if (!llReady) {
@@ -1863,7 +1847,7 @@
     destroy("tj");
     $("#tj-verdict-panel").hidden = true;
     if (!series.length) {
-      $("#tj-note").textContent = "No data for this metric for the selected players (skills need 500+ minutes).";
+      $("#tj-note").textContent = "No data (skills need 500+ minutes).";
       return;
     }
     const fmt = series[0].fmt, yLabel = series[0].label + (fmt === "pct" ? " (%)" : "");
@@ -1904,10 +1888,7 @@
         },
       },
     });
-    $("#tj-note").textContent = `${yLabel} by season — difficulty/opportunity-adjusted true skill `
-      + `(tooltip shows the league percentile that season). Form dots, projections and the aging `
-      + `curve apply to the BOOKER rating metric only`
-      + (band && series.some((c) => c.hi.length) ? "; shaded = 95% credible band." : ".");
+    $("#tj-note").textContent = band && series.some((c) => c.hi.length) ? "Band: 95%" : "";
   }
 
   function drawTrajectory() {
@@ -1979,9 +1960,7 @@
         },
       },
     });
-    $("#tj-note").textContent = `Dots = rolling form: a 10-game half-life moving average of game-by-game impact (each game's on-court net minus what the other nine players + home court predict), anchored to the season rating — slumps and heaters show, single-game noise doesn't. Solid = rating as evidence accumulates. Dashed = ${years}-year projection along the aging curve`
-      + (optimal ? " at OPTIMAL usage (hypothetical re-role: adds the full skill-curve upside, which OOS evidence says misused players rarely cash — a what-if, not a forecast)" : " in the current role")
-      + (band ? "; shaded = 95% credible band per player, widening with horizon." : ".");
+    $("#tj-note").textContent = "Line: rating · dots: 10-game form · dashed: projection" + (optimal ? " at optimal usage" : "") + (band ? " · band: 95%" : "");
     // decision read
     const vp = $("#tj-verdict-panel");
     if (years > 0 && careers.length >= 1) {
@@ -1997,8 +1976,7 @@
         `<div class="tj-verdict-row"><span class="tj-rank">${i + 1}</span>` +
         `<span class="tj-name" style="border-left:3px solid ${r.color};padding-left:8px">${r.name}</span>` +
         `<span>now ${signed(r.now, 1)}</span><span>avg next ${years}y <b>${signed(r.avg, 1)}</b></span>` +
-        `<span class="${r.trend === "ascending" ? "pos" : r.trend === "declining" ? "neg" : ""}">${r.trend}</span></div>`).join("") +
-        `<p class="result-note">Ranked by projected average BOOKER over the window — the "who do you want for the next ${years} years" read. Toggle role scenario / horizon above to stress-test the decision.</p>`;
+        `<span class="${r.trend === "ascending" ? "pos" : r.trend === "declining" ? "neg" : ""}">${r.trend}</span></div>`).join("");
     } else vp.hidden = true;
   }
 
@@ -2009,7 +1987,7 @@
       return;
     }
     const cap = T.capRules || {};
-    $("#trade-lede").textContent = `${seasonLabel(T.season)} · trade two teams, or set Team B to “Free agents” to sign one · verdict = championship-odds swing`;
+    $("#trade-lede").textContent = seasonLabel(T.season);
     if (cap.cap) {
       $("#trade-cap-hint").textContent =
         `cap ${money(cap.cap)} · tax ${money(cap.tax)} · MLE ${money(cap.mle)}`;
@@ -2169,7 +2147,6 @@
     let imp = document.getElementById("trade-impact");
     if (!imp) { imp = document.createElement("div"); imp.id = "trade-impact"; imp.className = "panel"; $("#trade-cards").insertAdjacentElement("afterend", imp); }
     imp.innerHTML = `<h3 class="panel-title">Trade impact — skill, timeline & depth</h3>` +
-      `<p class="result-note">Minutes-weighted grade of pieces leaving vs arriving (skill-profile change), average age (timeline fit), and rotation minutes (depth). Higher off/def grade is better; younger is greener.</p>` +
       impactRow(ta, outA, inA) + impactRow(tb, outB, inB);
 
     // --- roster fit / balance (Bible-grounded, descriptive) ---
@@ -2189,7 +2166,6 @@
     let fit = document.getElementById("trade-fit");
     if (!fit) { fit = document.createElement("div"); fit.id = "trade-fit"; fit.className = "panel"; imp.insertAdjacentElement("afterend", fit); }
     fit.innerHTML = `<h3 class="panel-title">Roster fit &amp; balance</h3>` +
-      `<p class="result-note">How each rotation's profile shifts after the trade on the four dimensions that decide half-court games — spacing, rim protection, shot creation, perimeter defense (Basketball Bible). Minutes-weighted percentiles; “thin” flags a bottom-third dimension. Descriptive roster construction — the win projection above stays talent-based.</p>` +
       fitRow(ta, outA, inA) + fitRow(tb, outB, inB);
 
     const namesA = outA.map((p) => p.player).join(", ") || "(none)";
@@ -2487,73 +2463,6 @@
    * ===================================================================== */
   function renderMethod() {
     if (window.renderMethodPage) return window.renderMethodPage(D);   // assets/method.js
-    $("#method-body").innerHTML = `
-      <h2>How BOOKER WAA works</h2>
-      <p>BOOKER estimates each player's two-way impact <em>in the context of who else is on the
-      floor</em>, then rolls those impacts up to a team's expected point differential and converts
-      that to wins. Every number on this site comes from the pipeline below.</p>
-      <div class="pipe">
-        <span class="step">Play-by-play stints</span><span class="arr">&rarr;</span>
-        <span class="step">BookerFormer Bayesian RAPM</span><span class="arr">&rarr;</span>
-        <span class="step">Player WAA + uncertainty</span><span class="arr">&rarr;</span>
-        <span class="step">Team net rating</span><span class="arr">&rarr;</span>
-        <span class="step">Wins</span>
-      </div>
-      <h3>1. On-court stints</h3>
-      <p>From public play-by-play (2015-2026) we reconstruct the exact 10 players on the court for
-      every stint, with its point margin and duration &mdash; about 33,000 stints per season. The
-      2025-26 season is pulled live from the NBA Stats API (play-by-play plus boxscore starters,
-      with substitutions walked forward to recover every lineup).</p>
-      <h3>2. Box-prior blended RAPM</h3>
-      <p>A ridge regression (RAPM) attributes each stint's per-100 margin to the players on the floor,
-      adjusting for teammates and opponents. Rather than shrinking toward zero, we shrink toward each
-      player's box-score prior (Basketball-Reference BPM) &mdash; the RPM/PIPM-style approach that keeps
-      low-minute estimates stable.</p>
-      <h3>3. BookerFormer — Bayesian transformer attribution (offense / defense)</h3>
-      <p>Each 5v5 stint is modeled as a <strong>matchup of two sets</strong> — five offensive vs five defensive
-      players — predicting the offense's points/100. <strong>BookerFormer</strong> gives every player two scalar
-      <em>variational random effects</em> (offense and defense) with priors centered on the box-score (BPM) split;
-      each effect carries a mean <em>and</em> a posterior variance, so a player's rating comes with a calibrated
-      credible interval that <strong>narrows as he logs minutes</strong>. A Set-Transformer with BayesFormer-style
-      Monte-Carlo dropout sits on top as an optional synergy / matchup layer. Per-player offense/defense ratings
-      (with 95% intervals) appear on the player page and in the leaderboard WAA tooltip.</p>
-      <p style="color:var(--muted-2);font-size:12.5px">Out-of-sample backtests: the additive Bayesian model beats
-      the prior ridge RAPM on team net-rating and wins prediction (wins R&sup2; 0.61 vs 0.55) with ~90% interval
-      coverage. The transformer layer is kept opt-in because, at current stint-data scale (~33k stints/season),
-      its extra capacity did not improve out-of-sample accuracy.</p>
-      <h3>4. Betting lines (SBR + local Pinnacle / oddsData)</h3>
-      <p>Closing moneylines come from the Sportsbook Review archive (2015&ndash;2022) and local
-      CSV feeds: <code>oddsData.csv</code> (2008&ndash;2023, partial last season) and
-      <code>nba_main_lines.csv</code> Pinnacle snapshots (2025&ndash;26). Vig is removed before
-      comparing BOOKER win probabilities to the market on the Game Odds tab.</p>
-      <h3>5. WAA, net rating, wins</h3>
-      <p><strong>WAA wins</strong> is a player's wins contributed above an average player, given his
-      minutes and role. Summing a roster's WAA gives the team's predicted net rating, which a learned
-      linear map turns into wins (a team of league-average players sits at ~41 wins).</p>
-      <h3>6. Preseason forecast</h3>
-      <p>Before a season starts we know each roster but none of its results, so player value comes from
-      <em>prior seasons only</em> (3-year window, recency-weighted, aged to the target year). Rolling the
-      roster up gives a predicted net rating and win total; a Monte-Carlo of the full schedule yields the
-      win-total range and playoff odds shown on the Win Forecast tab. Pooled out-of-sample error is
-      <strong>${fmt(D.metrics.find(m=>m.label==="Pooled").winsRmse,1)} wins RMSE</strong>, beating both a
-      predict-41 baseline (${fmt(D.baselines.predict41,1)}) and the older box-only model's
-      <em>retrodictive</em> fit (${fmt(D.baselines.oldBox,1)}).</p>
-      <h3>7. In-season updating</h3>
-      <p>As games are played we rebuild impacts from prior seasons <em>plus the current season's stints to
-      date</em>; the live possessions naturally outweigh the prior as they accumulate. Banked wins are added
-      to the expected wins over the remaining schedule, so each team's projected final win total updates
-      through the year.</p>
-      <h3>8. Per-game odds vs the market</h3>
-      <p>For every game we form a home win probability from pre-tip impacts (home court folded into a
-      calibrated logistic on the net-rating gap) and compare it to the closing moneyline with vig removed.
-      The Game Odds tab reports log-loss, Brier score, accuracy and flat-bet ROI &mdash; an honest accounting
-      against a very efficient market.</p>
-      <h3>9. Trade machine, contracts &amp; forward seasons</h3>
-      <p>The Trade Machine supports up to six players per side. Wins come from
-      re-aggregating fit-adjusted offensive/defensive impacts on a cloned schedule (2026&ndash;27 reused for
-      2027&ndash;28). Contract fair value uses local salary files (2000&ndash;2025 CSV + 2026 BBR export)
-      and FA signings inflated to <strong>2026 cap dollars</strong>, with position-specific big-man premia.</p>
-      <p style="color:var(--muted-2);font-size:12.5px">Data: NBA Stats API &amp; shufinskiy/nba_data play-by-play; Basketball-Reference box priors; historical closing moneylines (Sportsbook Review archive). Generated ${D.generated}.</p>`;
   }
 
   /* ===================================================================== *
@@ -2725,7 +2634,7 @@
         }).join("") + `</div>`;
     };
     return `<div style="display:flex;gap:12px;flex-wrap:wrap">${side(g.home)}${side(g.away)}</div>
-      <p class="result-note">Rating = the game's leave-one-out lineup impact on a 0\u201310 scale (6.6 = league-average game): how his lineups did versus what the other nine predicted, not his box score. Hover a player (or open his page) for the breakdown. MOTM = highest-rated player on the floor.</p>`;
+      <p class="result-note">Lineup impact, 0\u201310 \u00b7 6.6 = average game</p>`;
   }
   function matchPreviewHtml(g) {
     const done = g.hPts != null;
@@ -2796,7 +2705,7 @@
   }
   function renderStandingsLive() {
     const rows = standLive();
-    const pct = (v, d = 0) => v == null ? "\u2013" : (v >= 0.995 && d === 0 ? ">99%" : (100 * v).toFixed(d) + "%");
+    const pct = (v) => v == null ? "\u2013" : v >= 0.995 ? ">99%" : v > 0 && v < 0.005 ? "<1%" : v === 0 ? "\u2014" : Math.round(100 * v) + "%";
     const conf = (filter) => {
       const rs = rows.filter((r) => filter(r.team)).sort((a, b) => b.now - a.now);
       return `<div class="stand"><div class="st-head st-live"><span>#</span><span>Team</span><span>W</span><span>L</span>` +
@@ -2810,17 +2719,12 @@
           <span title="preseason ${r.pre.toFixed(1)}"><b>${r.now.toFixed(1)}</b></span>
           <span class="${r.d >= 0.05 ? "pos" : r.d <= -0.05 ? "neg" : ""}">${signed(r.d, 1)}</span>
           <span class="netcol">${signed(r.net, 1)}</span>
-          <span title="preseason ${pct(r.poPre)}">${pct(r.po)}</span>
-          <span title="preseason ${pct(r.chPre, 1)}">${pct(r.ch, 1)}</span></div>`).join("") + `</div>`;
+          <span class="heat" style="${heatCss(r.po)}" title="preseason ${pct(r.poPre)}">${pct(r.po)}</span>
+          <span class="heat" style="${heatCss(r.ch)}" title="preseason ${pct(r.chPre)}">${pct(r.ch)}</span></div>`).join("") + `</div>`;
     };
     $("#fm-standings").innerHTML =
       `<div class="section-rule">Western Conference</div>` + conf((t) => !CONF_E.has(t)) +
-      `<div class="section-rule">Eastern Conference</div>` + conf((t) => CONF_E.has(t)) +
-      (D.liveOdds
-        ? `<p class="result-note">Re-simulated daily (as of ${D.liveOdds.date}): each team's real record plus 4,000 simulations of the remaining schedule, ` +
-          `with team strength = preseason projection + what the in-season model has learned since opening night. PROJ = average final wins, ` +
-          `\u0394 PRE = change vs the preseason projection, PO% = top 8 in the conference, TITLE = championship odds. Hover a cell for the preseason value.</p>`
-        : `<p class="result-note">W-L = real record so far. PROJ = projected final wins now: the preseason projection plus how far the in-season model has moved since opening night. \u0394 PRE = that change. Sorted by projected wins; see \u201cpreseason\u201d for playoff and title odds.</p>`);
+      `<div class="section-rule">Eastern Conference</div>` + conf((t) => CONF_E.has(t));
   }
   function renderStandings() {
     const hasLive = !!standLive();
@@ -2842,23 +2746,19 @@
         rs.map((r, i) => `<div class="st-row ${i < 6 ? "q-play" : i < 10 ? "q-pin" : ""}" data-t="${r.team}">
           <span class="pos-n">${i + 1}</span>
           <span class="tnm">${tmono(r.team)} ${teamName(r.team)}</span>
-          <span>${r.w}</span><span>${r.l}</span><span>${r.mid}</span>
+          <span>${r.w}</span><span>${r.l}</span><span class="${r.midP != null ? "heat" : ""}" style="${heatCss(r.midP)}">${r.mid}</span>
           <span class="netcol">${signed(r.net, 1)}</span>
-          <span style="text-align:right">${r.last}</span></div>`).join("") + `</div>`;
+          <span class="${r.lastP != null ? "heat" : ""}" style="text-align:right;${heatCss(r.lastP)}">${r.last}</span></div>`).join("") + `</div>`;
     };
     $("#fm-standings").innerHTML =
       `<div class="section-rule">Western Conference</div>` + conf("W", (t) => !CONF_E.has(t)) +
-      `<div class="section-rule">Eastern Conference</div>` + conf("E", (t) => CONF_E.has(t)) +
-      `<p class="result-note">${FM.standMode === "proj"
-        ? "Projected wins, playoff odds and title odds from the preseason Monte-Carlo (4,000 season sims on the live rosters)."
-        : "Final regular-season record with the model's net rating; form = last five games."}</p>`;
+      `<div class="section-rule">Eastern Conference</div>` + conf("E", (t) => CONF_E.has(t));
   }
   function standProj() {
     return (D.preseason || []).filter((p) => p.season === lastFull + 1).map((p) => ({
       team: p.team, w: Math.round(p.projWins != null ? p.projWins : p.simMean), net: p.predNet,
       l: 82 - Math.round(p.projWins != null ? p.projWins : p.simMean),
-      mid: p.pPlayoff != null ? Math.round(p.pPlayoff * 100) + "%" : "\u2013",
-      last: p.pChamp != null ? (p.pChamp * 100).toFixed(1) + "%" : "\u2013",
+      mid: pctS(p.pPlayoff), last: pctS(p.pChamp), midP: p.pPlayoff, lastP: p.pChamp,
     }));
   }
   function standFinal() {
@@ -2942,8 +2842,7 @@
       colHtml("East · " + R_NAMES[2], col(3, "E")) +
       colHtml("East · " + R_NAMES[1], col(2, "E")) +
       colHtml("East · " + R_NAMES[0], col(1, "E")) +
-      `</div></div>
-      <p class="result-note">Tap a series to open its deciding game. Winner in green; series score alongside.</p>`;
+      `</div></div>`;
   }
   function brSeasonToggle(seasons) {
     const pred = D.predBracket;
@@ -2973,11 +2872,7 @@
       colHtml("East · " + R_NAMES[1], col(2, "E")) +
       colHtml("East · " + R_NAMES[0], col(1, "E")) +
       `</div></div>
-      <p class="result-note">Predicted bracket${pred.asOf ? ` (updated daily, as of ${pred.asOf})` : ""}: conferences seeded by the same projected
-      wins as the Table${pred.asOf ? " (real record so far + simulated rest of season)" : ""}, each series
-      priced by the validated playoff engine — ${pred.asOf ? "current team strength" : "shrunk preseason nets"} + top-7 rotation blend + home court,
-      integrated over per-series matchup variance. The favorite advances at each step; percentages are that
-      series' win probability, so deep-run odds compound smaller than any single matchup looks.</p>`;
+      <p class="result-note">Favorite advances \u00b7 % = series win probability</p>`;
   }
 
   /* ---- Teams -------------------------------------------------------------- */
@@ -2990,6 +2885,12 @@
     "foul_draw", "rebounding", "rim_protect", "def_interior", "def_perimeter", "steals"];
   const ordinal = (n) => n + (n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] || "th");
   const pctS = (v, d = 0) => v == null ? "–" : (v >= 0.995 && d === 0 ? ">99%" : v > 0 && v < 0.005 && d === 0 ? "<1%" : (100 * v).toFixed(d) + "%");
+  // 538-style shaded probability cell: white at 0, deep orange near 1
+  function heatCss(v) {
+    if (v == null || !(v > 0)) return "";
+    const a = Math.min(0.9, 0.06 + 0.84 * Math.pow(Math.min(1, v), 0.75));
+    return `background:rgba(237,113,58,${a.toFixed(2)});${a > 0.55 ? "color:#fff;" : ""}`;
+  }
   const dShort = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("en-US", { month: "short", day: "numeric" });
   const lastName = (n) => String(n || "").split(" ").slice(-1)[0];
   // rank of each team on a value (1 = highest unless asc)
@@ -3159,11 +3060,7 @@
         <small>PO ${pctS(lo.pPlayoff != null ? lo.pPlayoff : o.pre.pPlayoff)} · title ${pctS(lo.pChamp != null ? lo.pChamp : o.pre.pChamp, 1)}</small>
         <small class="ts-card-next">${o.next ? tsGameLine(o.next, X.today) : "season complete"}</small></button>`;
     }).join("");
-    $("#fm-teams-note").innerHTML = D.liveOdds
-      ? `Updated daily (re-simulation as of ${D.liveOdds.date}): record so far + 4,000 simulations of the rest of the schedule. ` +
-        `Proj W = average final wins, coloured change = vs the preseason projection; PO = top-8 in the conference; next game shows the model's win probability. ` +
-        `${TS.conf === "all" ? "Ranked league-wide" : "Ranked within the conference"} by projected wins.`
-      : `Preseason projection (${seasonLabel(X.S)}).`;
+    $("#fm-teams-note").innerHTML = "";
   }
   $("#fm-teams").addEventListener("click", (e) => {
     const c = e.target.closest(".team-card"); if (c) openTeam(c.dataset.t);
@@ -3257,25 +3154,25 @@
     const li = (p) => `<div class="rl-row" data-pid="${p.pid}"><span class="nm">${p.player}</span>
       <span class="mn">${p._lmin} min · BOOKER ${signed(p._lnow, 1)} (${p._ldelta != null ? signed(p._ldelta, 2) : "–"})</span>
       <b class="${p._tsVs >= 0 ? "pos" : "neg"}">${signed(p._tsVs, 2)}</b></div>`;
-    return `<div class="panel"><h3 class="panel-title">Carrying the team / falling short <span class="panel-hint">WAA so far minus what the preseason expected by now</span></h3>
+    return `<div class="panel"><h3 class="panel-title">Carrying the team / falling short <span class="panel-hint">WAA vs preseason expectation</span></h3>
       <div class="panel-row"><div class="rating-list"><div class="rl-head">Ahead of expectation</div>${up.map(li).join("") || `<div class="rl-row"><span class="mn">nobody yet</span></div>`}</div>
       <div class="rating-list"><div class="rl-head">Behind expectation</div>${dn.map(li).join("") || `<div class="rl-row"><span class="mn">nobody yet</span></div>`}</div></div>
-      <p class="result-note">Expected = preseason BOOKER × his projected minutes pro-rated to ${o.gp} game${o.gp === 1 ? "" : "s"}. Beating it means more minutes, a better in-season rating, or both. Small samples early in the season.</p></div>`;
+</div>`;
   }
   function tsOverview(o, X) {
     const recent = o.played.slice(-5), nxt = o.left.filter((e) => !X.today || e.g.date >= X.today).slice(0, 5);
     const form = `<span class="form ts-form">` + o.played.slice(-10).map((e) => `<i class="${e.won ? "w" : "l"}" title="${dShort(e.g.date)} ${e.home ? "vs" : "@"} ${e.opp} ${e.my}-${e.op}">${e.won ? "W" : "L"}</i>`).join("") + `</span>`;
     const injOut = o.inj.filter((x) => !x.gtd);
-    return `<div class="panel"><h3 class="panel-title">Season trajectory <span class="panel-hint">projected final wins, day by day</span></h3>
+    return `<div class="panel"><h3 class="panel-title">Season trajectory </h3>
         <div class="chart-box ts-chart"><canvas id="ts-traj"></canvas></div>
         <p class="result-note" id="ts-traj-note"></p></div>
       <div class="panel-row">
         <div class="panel"><h3 class="panel-title">Recent form ${o.gp ? form : ""}</h3>
           ${recent.length ? `<div class="match-list">` + recent.slice().reverse().map((e) => matchRowHtml({ ...e.g, gi: e.gi })).join("") + `</div>` : `<p class="result-note">No games yet.</p>`}
-          <p class="result-note">vs model: ${o.w} wins against ${o.xPlayed.toFixed(1)} expected from the pre-game win probabilities${o.upW || o.upL ? ` (${o.upW} upset win${o.upW === 1 ? "" : "s"}, ${o.upL} upset loss${o.upL === 1 ? "" : "es"})` : ""}.</p></div>
+          <p class="result-note">${o.w} W vs ${o.xPlayed.toFixed(1)} expected</p></div>
         <div class="panel"><h3 class="panel-title">Next up</h3>
           ${nxt.length ? `<div class="match-list">` + nxt.map((e) => matchRowHtml({ ...e.g, gi: e.gi })).join("") + `</div>` : `<p class="result-note">No games left.</p>`}
-          <p class="result-note">Remaining schedule: ${rankTag(X.R.sosLeft[o.team], X.n)} hardest (avg opponent net ${o.sosLeft != null ? signed(o.sosLeft, 1) : "–"}); see Schedule.</p></div>
+          <p class="result-note">Schedule left: ${rankTag(X.R.sosLeft[o.team], X.n)} hardest</p></div>
       </div>
       ${tsCarry(o)}
       ${injOut.length ? `<div class="panel"><h3 class="panel-title">Out right now <span class="panel-hint">${Math.round(o.injShare * 100)}% of projected rotation minutes</span></h3>
@@ -3335,26 +3232,21 @@
         scales: { y: { title: { display: true, text: "projected wins" }, grid: { color: chartGrid() }, suggestedMin: Math.max(0, Math.min(p10 || pre, lo ? lo.p10 : pre) - 2), suggestedMax: Math.min(82, Math.max(p90 || pre, lo ? lo.p90 : pre) + 2) },
                   x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } } } },
     });
-    if (note) note.textContent = `${fmt(pre, 1)} preseason → ${fmt(end, 1)} now (${signed(end - pre, 1)}). ` +
-      (real ? "Each point is that morning's daily re-simulation (record so far + simulated rest of season); hover for the 10–90% range and playoff / title odds that day. "
-            : "The path is the in-season model's day-to-day move, aligned to end at today's daily re-simulation (record so far + simulated rest of season); ") +
-      (real ? "The" : "the") + ` shaded band is the preseason 10–90% range, the ticks on the last day today's.`;
+    if (note) note.textContent = `${fmt(pre, 1)} \u2192 ${fmt(end, 1)} (${signed(end - pre, 1)})`;
   }
   function tsSchedule(o, X) {
     const n = X.n, R = X.R;
     const stat = (k, v, sub) => `<div class="ts-kpi"><div class="k">${k}</div><div class="v">${v}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div>`;
     const proj = o.w + o.xLeft;
-    return `<div class="panel"><h3 class="panel-title">Strength of schedule <span class="panel-hint">opponents rated by their current net</span></h3>
+    return `<div class="panel"><h3 class="panel-title">Strength of schedule </h3>
       <div class="ts-kpis ts-kpis-in">
         ${stat("Remaining SOS", o.sosLeft != null ? signed(o.sosLeft, 2) : "–", `${rankTag(R.sosLeft[o.team], n)} hardest · ${o.left.length} games left`)}
         ${stat("Avg win prob left", o.pLeft != null ? Math.round(o.pLeft * 100) + "%" : "–", `${rankTag(R.pLeft[o.team], n)} lowest in the league`)}
         ${stat("Played SOS", o.sosPlayed != null ? signed(o.sosPlayed, 2) : "–", `${rankTag(R.sosPlayed[o.team], n)} hardest so far`)}
         ${stat("Game-by-game wins", proj.toFixed(1), `${o.w} so far + ${o.xLeft.toFixed(1)} from the remaining win probs`)}
       </div>
-      <p class="result-note">Remaining SOS = average current net rating of the opponents still to play (higher = harder; rank 1st = toughest). Avg win prob folds in this team's own strength and home court. ` +
-      `Game-by-game wins sums the per-game model probabilities; the headline projection comes from the full re-simulation.</p></div>
-      <div class="panel"><h3 class="panel-title">Results <span class="panel-hint">${o.w}–${o.l} · tap a game for the match page</span></h3>${tsResultsTable(o.played, X)}
-        <p class="result-note">Model = pre-game win probability for ${o.team}. Upset = won as the underdog or lost as the favourite. Best player = highest game rating on each side (0–10 lineup-impact scale, 6.6 = average game).</p></div>
+</div>
+      <div class="panel"><h3 class="panel-title">Results <span class="panel-hint">${o.w}–${o.l} · tap a game for the match page</span></h3>${tsResultsTable(o.played, X)}</div>
       <div class="panel"><h3 class="panel-title">Upcoming <span class="panel-hint">model win probability for ${o.team}</span></h3>${tsFixturesTable(o.left.slice(0, 15), X)}
         ${o.left.length > 15 ? `<details class="ts-more"><summary>All ${o.left.length} remaining games</summary>${tsFixturesTable(o.left.slice(15), X)}</details>` : ""}</div>`;
   }
@@ -3390,7 +3282,7 @@
       return dir * (col.text ? String(x).localeCompare(String(y)) : (x < y ? -1 : x > y ? 1 : 0));
     });
     const tot = (f) => o.rows.reduce((s, p) => s + (f(p) || 0), 0);
-    return `<div class="panel"><h3 class="panel-title">Roster and rotation <span class="panel-hint">${seasonLabel(X.S)} so far · tap a header to sort, a row for the player</span></h3>
+    return `<div class="panel"><h3 class="panel-title">Roster and rotation <span class="panel-hint">${seasonLabel(X.S)}</span></h3>
       <div class="table-scroll"><table class="grid ts-roster"><thead><tr>` +
       TS_COLS.map((c) => `<th data-k="${c.key}" class="${c.text ? "col-text" : ""}">${c.label}${c.key === key ? `<span class="arrow">${dir < 0 ? "▼" : "▲"}</span>` : ""}</th>`).join("") +
       `</tr></thead><tbody>` + rows.map((p) => `<tr class="clickable" data-pid="${p.pid}">` +
@@ -3398,9 +3290,7 @@
       `<tr class="ts-tot"><td class="col-text"><b>Team</b></td><td></td><td></td><td></td><td>${tot((p) => p._lmin)}</td><td></td><td>${Math.round(tot((p) => p.projMin)).toLocaleString()}</td><td></td><td></td>` +
       `<td>${sgn(tot((p) => p._lwaa), 2)}</td><td>${sgn(tot((p) => p._tsVs), 2)}</td><td>${sgn(tot((p) => p._pwaa), 1)}</td><td></td><td></td><td></td><td></td><td></td>` +
       `<td>${money(o.payroll)}</td><td>${money(o.tv)}</td><td>${money(o.surplus)}</td></tr></tbody></table></div>
-      <p class="result-note">BOOKER now = preseason BOOKER + the in-season filter's move (Δ prior). WAA = wins above average so far; vs exp = WAA so far minus what the preseason rating × projected minutes expected by now (bold = carrying / lagging by 0.15+ wins);
-      WAA 82g = so far + BOOKER now × the minutes still to come. Proj min = projected season minutes (share of the team's). Real +/- = on-court net per 100 (descriptive). Rtg = average game rating.
-      Grade = sticky age-curved player grade. Salary = current AAV; True Value = skill-based fair AAV. OUT/GTD tags: CBS/ESPN injury feeds (see Injuries).</p></div>`;
+</div>`;
   }
   function tsBar(label, v, rank, n, sub, valTxt) {
     const pc = rank != null ? 100 * (n - rank) / Math.max(1, n - 1) : 50;
@@ -3416,24 +3306,24 @@
     const skills = TS_SKILLS.filter((k) => o.skills[k]);
     const axes = Object.keys(o.axes);
     const bal = `<div id="ts-balance"></div>`;
-    const html = `<div class="panel"><h3 class="panel-title">Offense vs defense <span class="panel-hint">minutes-weighted BOOKER, points per 100 vs average</span></h3>
+    const html = `<div class="panel"><h3 class="panel-title">Offense vs defense <span class="panel-hint">per 100 vs average</span></h3>
         <div class="ts-kpis ts-kpis-in">
           ${od("Offense", o.offPre, o.offNow, R.offPre[t], R.offNow[t], avgO)}
           ${od("Defense", o.defPre, o.defNow, R.defPre[t], R.defNow[t], avgD)}
           <div class="ts-kpi"><div class="k">Top contributors</div><div class="s ts-contrib">${o.tp.slice().sort((a, b) => b.impactTotal * b.minutes - a.impactTotal * a.minutes).slice(0, 4)
             .map((p) => `${lastName(p.player)} <b class="${p.impactTotal >= 0 ? "pos" : "neg"}">${signed(p.impactTotal * p.minutes / (((D.trade && D.trade.teamBudget) || 19680) / 5), 1)}</b>`).join(" · ")}</div></div>
         </div>
-        <p class="result-note">Each player's offensive and defensive BOOKER × his share of the projected rotation minutes (the same build as the team net in the trade machine); "now" adds the in-season filter's offense/defense moves since opening night. Rank 1st = best.</p></div>
+</div>
       <div class="panel-row">
-        <div class="panel"><h3 class="panel-title">Skill profile <span class="panel-hint">minutes-weighted player percentiles · rank vs 30 teams</span></h3>
+        <div class="panel"><h3 class="panel-title">Skill profile <span class="panel-hint">rank of 30</span></h3>
           ${skills.map((k) => tsBar(o.skills[k].label, o.skills[k].val, R.skill[k][t], n)).join("")}
-          <p class="result-note">Bar = rotation's average percentile (projected minutes); colour and tag = league rank. Projected skill percentiles from the player cards.</p></div>
-        <div class="panel"><h3 class="panel-title">Style and fit <span class="panel-hint">Basketball Bible dimensions</span></h3>
+</div>
+        <div class="panel"><h3 class="panel-title">Style and fit </h3>
           ${o.fit ? o.fit.map((d) => tsBar(d.name, d.val, R.fit[d.name][t], n, d.desc)).join("") : `<p class="result-note">Not enough style data.</p>`}
           ${axes.length ? `<div class="fp-sub">Style axes</div>` + axes.map((a) => tsBar(a, o.axes[a], R.axis[a][t], n)).join("") : ""}
-          <p class="result-note">Latest real-season DNA style axes, weighted by projected minutes. Descriptive: style mix was not predictive of results in our tests; the win projections are talent-based.</p></div>
+</div>
       </div>
-      <div class="panel"><h3 class="panel-title">Lineup balance <span class="panel-hint">projected starting five · descriptive check, not part of the model</span></h3>${bal}</div>`;
+      <div class="panel"><h3 class="panel-title">Lineup balance <span class="panel-hint">descriptive</span></h3>${bal}</div>`;
     setTimeout(() => {
       const box = $("#ts-balance"); if (!box) return;
       const out = new Set(o.inj.filter((x) => !x.gtd && (x.gm == null || x.gm > 0)).map((x) => x.p.pid));
@@ -3463,12 +3353,12 @@
       </div>
       ${lines.length ? `<div class="ts-cap"><div class="ts-cap-bar" style="width:${(100 * o.payroll / mx).toFixed(1)}%"></div>` +
         lines.map(([k, v]) => `<span class="ts-cap-line" style="left:${(100 * v / mx).toFixed(1)}%" title="${k} ${money(v)}"><em>${k}</em></span>`).join("") + `</div>` : ""}
-      <p class="result-note">${o.nPaid} contracts. League average payroll ${money(avgPay)}. Cap lines from the trade machine's cap rules (${cap.targetYear ? seasonLabel(cap.targetYear) + " figures" : ""}); AAV, not this season's cap hit, so treat the apron status as approximate.</p></div>
+      <p class="result-note">${o.nPaid} contracts \u00b7 league avg ${money(avgPay)}</p></div>
       <div class="panel-row">
         <div class="panel"><h3 class="panel-title">Best-value contracts</h3><div class="rating-list">${best.map(li).join("")}</div></div>
         <div class="panel"><h3 class="panel-title">Worst-value contracts</h3><div class="rating-list">${worst.map(li).join("")}</div></div>
       </div>
-      <p class="result-note">Surplus = True Value (skill-based fair AAV, market age penalty removed) minus AAV paid.</p>`;
+`;
   }
   function tsInjuries(o, X) {
     if (!o.inj.length) return `<div class="panel"><p class="result-note">No one on the injury report${D.fantasy && D.fantasy.injCbsAsOf ? ` (CBS, as of ${D.fantasy.injCbsAsOf})` : ""}.</p></div>`;
@@ -3486,8 +3376,7 @@
         <td>${x.wins != null && x.gm ? sgn(-x.wins, 2) : "—"}</td><td>${x.p._lnow != null ? signed(x.p._lnow, 1) : "—"}</td>
         <td class="col-text"><small>${x.upd || ""}${x.espn ? ` · ESPN: ${x.espn[0]}` : ""}</small></td></tr>`).join("") +
       `</tbody></table></div>
-      <p class="result-note">Games out = this team's games before the CBS expected-return date. Min lost = those games × his projected minutes per team game.
-      Wins = KPM × minutes lost × (BOOKER now − replacement level ${signed((D.trade && D.trade.replacementImpact) || -2.5, 1)}): a rough cost if a replacement-level player absorbs the minutes. The daily re-simulation already uses the minutes model's injury blend.</p></div>`;
+</div>`;
   }
   $("#fm-team-body").addEventListener("click", (e) => {
     const th = e.target.closest(".ts-roster thead th");
@@ -3532,9 +3421,6 @@
     let why = "";
     if (rec.length) {
       why = `<details class="why-rating"${FM.whyOpen ? " open" : ""}><summary>Why these ratings? Breakdown of the last ${rec.length} games</summary>
-        <p class="result-note">Game ratings measure <b>lineup impact</b>, not the box score: how his lineups did per 100 possessions
-        versus what the ten players on the floor (plus home court) predicted. One game is noisy, so it only moves him part of the way
-        from his baseline (more possessions \u2192 more weight). Big scoring nights rate highly only when the team actually outscored expectations with him on the floor.</p>
         <div class="table-scroll"><table class="grid"><thead><tr><th class="col-text">Game</th><th class="col-text">Box</th>
         <th title="his lineups' net per 100">On-court</th><th title="net the ten players + home court predicted">Expected</th>
         <th>Beyond</th><th title="share of the deviation counted (possessions)">Weight</th><th>Baseline</th><th>Rating</th></tr></thead><tbody>` +
@@ -3702,8 +3588,7 @@
     const top = sc.slice().sort((a, b) => b.value - a.value)[0];
     const chip = (k, p, v) => p ? `<div class="s"><div class="k">${k}</div><div class="v">${p.pid ? `<a href="#" data-pid="${p.pid}">${p.player}</a>` : p.player}
       <small class="muted">${all ? p.year + " " : ""}#${p.pick} ${p.team}, ${v}</small></div></div>` : "";
-    const pendNote = nPend ? `<p class="result-note">${nPend} pick${nPend > 1 ? "s" : ""} pending: the window starts this season, so there is no value or surplus yet.` +
-      `${rows.some((p) => p.pending && p.pid && drLive()[p.pid]) ? " Live columns show how the rookies have started." : ""}</p>` : "";
+    const pendNote = nPend ? `<p class="result-note">${nPend} pick${nPend > 1 ? "s" : ""} pending</p>` : "";
     $("#dr-summary").innerHTML = !sc.length ? pendNote : `<div class="ph-stat">
       <div class="s"><div class="k">Picks</div><div class="v">${rows.length}</div></div>
       <div class="s"><div class="k">Total value</div><div class="v">${drFmt(val)}</div></div>
@@ -3782,7 +3667,7 @@
   function renderMore() {
     if ($("#fm-more").childElementCount) return;
     $("#fm-more").innerHTML = MORE_ITEMS.map(([v, t, d]) =>
-      `<button class="more-item" data-view="${v}"><b>${t}</b><small>${d}</small></button>`).join("");
+      `<button class="more-item" data-view="${v}"><b>${t}</b></button>`).join("");
   }
   $("#fm-more").addEventListener("click", (e) => {
     const b = e.target.closest(".more-item"); if (b) routeView(b.dataset.view);
@@ -3791,6 +3676,13 @@
   /* ---- single cream theme ------------------------------------------------------ */
   document.body.classList.add("creme");
   Chart.defaults.color = "#888888";
+  // 538 chart look: no axis border, hairline grid, small square legend keys aligned left
+  Chart.defaults.scale.grid.color = "#e1e1e1";
+  if (Chart.defaults.scale.border) Chart.defaults.scale.border.display = false;
+  Chart.defaults.plugins.legend.align = "start";
+  Chart.defaults.plugins.legend.labels.boxWidth = 10;
+  Chart.defaults.plugins.legend.labels.boxHeight = 10;
+  Chart.defaults.elements.line.borderWidth = 2.5;
 
   /* ---- app-bar global player search ------------------------------------------- */
   $("#ab-search").addEventListener("change", () => {
@@ -3806,16 +3698,12 @@
   ensureNameIndex();                 // app-bar search autocomplete from first paint
   renderMatches();
   renderMore();
-  $("#foot-note").textContent =
-    `BOOKER \u00b7 ${D.players.length.toLocaleString()} player-seasons \u00b7 ` +
-    `${seasonLabel(D.seasons[0])} to ${seasonLabel(latest)} \u00b7 built ${D.generated}`;
   // site-wide "last updated" stamp (data build time, shown in the reader's time zone)
   (function () {
-    const el = $("#site-foot"); if (!el) return;
+    const el = $(".ab-tag"); if (!el) return;
     const t = D.generatedAt ? new Date(D.generatedAt) : null;
     const when = t && !isNaN(t) ? t.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric",
       hour: "numeric", minute: "2-digit", timeZoneName: "short" }) : D.generated;
-    const played = (FM.games || []).filter((g) => g.hPts != null && g.season === (LIVE_SEASON || latest)).map((g) => g.date).sort();
-    el.innerHTML = `Last updated <b>${when}</b>` + (played.length ? ` \u00b7 games through ${dHuman(played[played.length - 1])}` : "");
+    el.textContent = `Updated ${when}`;
   })();
 })();

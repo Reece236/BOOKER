@@ -275,9 +275,6 @@
     const sOpts = [["all", "All completed seasons"]].concat(SEASONS.slice().reverse().map((s) => [String(s), lab(s) + (s >= PROJ_FROM ? " (projected)" : s === LIVE ? " (live)" : "")]));
     const isRange = !sOpts.some(([v]) => v === sq.season);
     $("#ex-body").innerHTML = `
-      <p class="note">Find players by any combination of ratings, box-score stats, expectations, skills and contract numbers, for one season, a range, or all seasons.
-        Type a query or build one with the controls; both stay in sync. <b>Expected</b> values are what the models projected <i>before</i> the season, using only earlier seasons
-        (walk-forward), so "over expected" is a fair surprise measure. Seasons from ${lab(PROJ_FROM)} on are projections.</p>
       <div class="controls" style="align-items:center">
         <input id="sq-text" type="search" style="flex:1;min-width:280px" value="${esc(serialize(sq))}"
           placeholder="e.g. season:2026 age<=24 booker>=2 min>=1000 sort:-waa cols:booker,waa,pts">
@@ -418,9 +415,7 @@
     const axis = (k, nm) => `<label class="ex-ax">${nm} <span class="ex-pair"><select id="ex-${k}" style="max-width:250px">${k === "c" ? `<option value="">None</option>` : ""}${metricOptions(st[k] ? st[k].m : "")}</select>
       <select id="ex-${k}o">${offOptions(st[k] ? st[k].o || 0 : 0)}</select></span></label>`;
     $("#ex-body").innerHTML = `
-      <p class="note">Plot any metric against any other, for one season or pooled across seasons. Each axis can read a neighbouring season, so
-        "last season vs next season's projection" is X = BOOKER (season before), Y = BOOKER, season ${lab(PROJ_FROM)}. <b>Expected</b> metrics are pre-season,
-        walk-forward projections. The dashed diagonal is y = x (on target); labelled players are the biggest misses. Click a point to open the player.</p>
+      <p class="note">Dashed line = y = x</p>
       <div class="controls"><span class="presets">Presets: ${CHART_PRESETS.map(([k, l]) => `<button class="link-btn" data-pre="${k}">${esc(l)}</button>`).join("")}</span></div>
       <div class="controls">
         <label>Season <select id="ex-season">${sOpts.map(([v, l]) => `<option value="${v}" ${v === st.base ? "selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -514,7 +509,7 @@
       Correlation r = <b>${fmt(r, 3)}</b> (r&sup2; ${fmt(r * r, 2)}); trend slope ${fmt(slope, 3)}.
       ${st.ident ? `Mean absolute gap |y - x| <b>${show(st.y.m, mae)}</b>; average y - x ${show(st.y.m, bias, true)}.` : ""}
       ${PROJ_FROM <= Math.max(...seasons) ? ` Seasons from ${lab(PROJ_FROM)} are projections.` : ""}`
-      + xvNote() : `No players have both values. Expected box-score values start in the first season with three prior seasons of data; actual BOOKER / WAA do not exist for projection seasons.`;
+      + xvNote() : `No players have both values.`;
     const tbl = (sel, list) => {
       $(`${sel} thead`).innerHTML = `<tr><th class="col-text">Player</th>${multi ? "<th>Season</th>" : ""}<th>X</th><th>Y</th><th>${st.ident ? "Y - X" : "vs trend"}</th></tr>`;
       $(`${sel} tbody`).innerHTML = list.map((i) => { const rw = rows[i];
@@ -564,12 +559,7 @@
         <td>${dl == null ? "—" : `${sgn(dl)} <small class="muted">${L.gp} GP</small>`}</td></tr>`; }).join("") + `</tbody></table></div>`;
     const dec = (V.deciles || []).map((d) => `<tr><td>${d.dec}</td><td>${sgn(d.pred)}</td><td><b>${sgn(d.real)}</b></td><td>${fmt(100 * d.improved, 0)}%</td></tr>`).join("");
     $("#ex-body").innerHTML = `
-      <p class="note">Ranked by BOOKER's projected change next season (PROJ minus the current rating; PROJ is trained only on earlier seasons).
-        <b>Expected change</b> maps that projection to what actually happened historically (isotonic fit, ${V.seasons ? V.seasons[0] + "-" + V.seasons[V.seasons.length - 1] : ""}):
-        raw projected rises run about 2-3x larger than what happened, and the biggest projected declines (mostly elite players) barely materialised,
-        so read the expected column. Drivers: second-half form, on-court +/- above the isolated rating,
-        and 3P luck (raw minus true 3P% on volume; red = shooting above his true rate). "Within tier" ranks each player against others who started at a similar rating,
-        removing plain regression of extreme ratings.</p>
+      <p class="note">Ranked by projected change next season. Use <b>Expected change</b>: raw projections overshoot 2&ndash;3&times;.</p>
       <div class="controls">
         <label>Min minutes <select id="mv-min">${[500, 1000, 1500, 2000].map((m) => `<option ${m === mst.minMin ? "selected" : ""}>${m}</option>`).join("")}</select></label>
         <label>Age <input id="mv-lo" type="number" value="${mst.ageLo}" style="width:50px"> to <input id="mv-hi" type="number" value="${mst.ageHi}" style="width:50px"></label>
@@ -578,13 +568,12 @@
       </div>
       <h3 class="sub-head">Progression candidates</h3>${tbl(up)}
       <h3 class="sub-head">Regression candidates</h3>${tbl(dn)}
-      <h3 class="sub-head">How good is this? (walk-forward, ${V.n || 0} player-seasons with 1,000+ minutes in both years)</h3>
-      <p class="note">Spearman of projected vs realized change: <b>${fmt(V.rho_rating, 3)}</b> (BOOKER rating). Top-25 progression candidates improved
-        <b>${fmt(100 * V.top_improved, 0)}%</b> of the time (base rate ${fmt(100 * V.base_improved, 0)}%), average realized change ${sgn(V.top_mean_change)};
-        bottom-25 declined ${fmt(100 * V.bottom_declined, 0)}% (${sgn(V.bottom_mean_change)}). Within starting tiers the signal is weaker
-        (${(V.by_tier || []).map((t) => `${t.tier}: ${fmt(t.rho, 2)}`).join(", ")}): much of it is regression of extreme ratings.
-        3P luck predicts a drop in the <i>rating</i> (${V.luck3_real_delta ? fmt(V.luck3_real_delta.coef_per_10pct, 2) + " per 10 pp, t " + fmt(V.luck3_real_delta.t, 1) : ""})
-        but not in pure on-court impact (t ${V.luck3_pure_delta ? fmt(V.luck3_pure_delta.t, 1) : ""}), so it flags shooting-inflated ratings rather than true decline.</p>
+      <h3 class="sub-head">Backtest <span class="muted">(${V.n || 0} player-seasons, walk-forward)</span></h3>
+      <div class="cards">
+        <div class="card"><div class="k">Rank corr., projected vs real</div><div class="v">${fmt(V.rho_rating, 2)}</div></div>
+        <div class="card"><div class="k">Top 25 improved</div><div class="v">${fmt(100 * V.top_improved, 0)}%</div><div class="d">base rate ${fmt(100 * V.base_improved, 0)}%</div></div>
+        <div class="card"><div class="k">Bottom 25 declined</div><div class="v">${fmt(100 * V.bottom_declined, 0)}%</div></div>
+      </div>
       <div class="table-scroll"><table class="grid"><thead><tr><th>Decile of projected change</th><th>Projected</th><th>Realized</th><th>Improved</th></tr></thead><tbody>${dec}</tbody></table></div>`;
     $("#mv-min").onchange = (e) => { mst.minMin = +e.target.value; renderMovers(); };
     $("#mv-lo").onchange = (e) => { mst.ageLo = +e.target.value; renderMovers(); };
@@ -623,10 +612,6 @@
     const V = PR.validation, vs = V.stats[pst.stat] || {}, dist = PR.dist[pst.stat];
     const rows = day.filter((r) => !pst.gid || String(r[C.gid]) === pst.gid).sort((a, b) => b[C[pst.stat]] - a[C[pst.stat]]);
     $("#ex-body").innerHTML = `
-      <p class="note">Per-game projections conditional on the player playing (books void DNPs). Rates start from the preseason projection and update
-        with every game played; possessions blend projected minutes with minutes so far and adjust for both teams' pace. Enter any line to get
-        P(over) / P(under) from the fitted ${dist[0] === "nb" ? "negative-binomial" : "normal"} distribution. No sportsbook lines are stored or shown.
-        Players listed OUT on the latest injury report are removed; Q / D are flagged.</p>
       <div class="controls">
         <label>Date <select id="pp-date">${dates.map((d) => `<option ${d === pst.date ? "selected" : ""}>${d}</option>`).join("")}</select></label>
         <label>Game <select id="pp-gid"><option value="">All games</option>${games.map((g) => `<option value="${g[C.gid]}" ${String(g[C.gid]) === pst.gid ? "selected" : ""}>${g[C.team]} vs ${g[C.opp]}</option>`).join("")}</select></label>
@@ -643,12 +628,14 @@
           <td class="col-text"><small class="muted">${r[C.pts].toFixed(1)} / ${r[C.reb].toFixed(1)} / ${r[C.ast].toFixed(1)}</small></td></tr>`; }).join("")}
       </tbody></table></div>
       <h3 class="sub-head">Backtest (${lab(V.season)}, ${V.n_test} held-out second-half player-games)</h3>
-      <p class="note">${SL[pst.stat]}: mean absolute error <b>${fmt(vs.mae_model, 2)}</b> vs ${fmt(vs.mae_last_season, 2)} for last season's per-game average and
-        ${fmt(vs.mae_season_to_date, 2)} for the season-to-date average${V.early && V.early[pst.stat] ? ` (first 20 games: ${fmt(V.early[pst.stat].mae_model, 2)} vs ${fmt(V.early[pst.stat].mae_last_season, 2)} / ${fmt(V.early[pst.stat].mae_season_to_date, 2)})` : ""};
-        bias ${sgn(vs.bias, 2)}; 80% range covered ${fmt(100 * vs.cov80, 0)}% of outcomes. At the line nearest the projection, average P(over) ${fmt(100 * vs.p_over_mean, 1)}% vs a real over rate of ${fmt(100 * vs.over_rate, 1)}%
-        ${pst.stat === "pts" || pst.stat === "pra" ? " -- for points and PRA, overs near the projection run about 4 points more often than this model says" : ""}.
-        Calibration [predicted, actual, n]: ${(vs.calibration || []).map((c) => `[${fmt(100 * c[0], 0)}%, ${fmt(100 * c[1], 0)}%, ${c[2]}]`).join(" ")}.
-        Near the projection every prop is close to a coin flip; the model's value is in fair prices for lines set away from it.</p>`;
+      <div class="cards">
+        <div class="card"><div class="k">MAE, model</div><div class="v">${fmt(vs.mae_model, 2)}</div></div>
+        <div class="card"><div class="k">MAE, last season avg</div><div class="v">${fmt(vs.mae_last_season, 2)}</div></div>
+        <div class="card"><div class="k">MAE, season to date</div><div class="v">${fmt(vs.mae_season_to_date, 2)}</div></div>
+        <div class="card"><div class="k">80% range coverage</div><div class="v">${fmt(100 * vs.cov80, 0)}%</div></div>
+      </div>
+      <div class="table-scroll"><table class="grid"><thead><tr><th>Predicted P(over)</th><th>Actual</th><th>n</th></tr></thead><tbody>
+        ${(vs.calibration || []).map((c) => `<tr><td>${fmt(100 * c[0], 0)}%</td><td>${fmt(100 * c[1], 0)}%</td><td>${c[2]}</td></tr>`).join("")}</tbody></table></div>`;
     $("#pp-date").onchange = (e) => { pst.date = e.target.value; pst.gid = ""; renderProps(); };
     $("#pp-gid").onchange = (e) => { pst.gid = e.target.value; renderProps(); };
     $("#pp-stat").onchange = (e) => { pst.stat = e.target.value; renderProps(); };
