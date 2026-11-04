@@ -239,14 +239,14 @@
 
   Chart.defaults.font.family = getComputedStyle(document.body).fontFamily;
   Chart.defaults.font.size = 12;
-  Chart.defaults.color = "#8b96a2";
-  const COL = { ink: "#241c12", accent: "#7a2820", pos: "#2f5d34", neg: "#7a2820",
-               grey: "#8a785a", grid: "#ddcca8", paper: "#f4ecd6" };
+  Chart.defaults.color = "#888888";
+  const COL = { ink: "#222222", accent: "#ed713a", pos: "#3d8a3d", neg: "#d0352b",
+               grey: "#8b8b8b", grid: "#e1e1e1", paper: "#ffffff" };
   const seasonLabelFull = (s) => `${s - 1}-${String(s).slice(2)}`;
 
   /* ---- view router ----------------------------------------------------- */
   const charts = {};
-  const chartGrid = () => document.body.classList.contains("creme") ? "rgba(20,19,16,.08)" : "rgba(233,237,242,.07)";
+  const chartGrid = () => document.body.classList.contains("creme") ? "rgba(0,0,0,.09)" : "rgba(233,237,242,.07)";
   function destroy(id) { if (charts[id]) { charts[id].destroy(); delete charts[id]; } }
   function showView(name) {
     $$(".view").forEach((v) => (v.hidden = v.id !== "view-" + name));
@@ -1703,7 +1703,7 @@
 
   /* ---- TRAJECTORY: career BOOKER curve + projections ------------------- */
   const TJ = { players: [], ready: false };
-  const TJ_COLORS = ["#141310", "#7a2820", "#3d5a80", "#6b8e23", "#8b5e83", "#b8860b"];
+  const TJ_COLORS = ["#008fd5", "#fc4f30", "#e5ae38", "#6d904f", "#8b8b8b", "#810f7c"];
   const AGE_PEAK_TJ = 27.0, AGE_QUAD_TJ = -0.03;
 
   function hexA(hex, a) {
@@ -3790,7 +3790,7 @@
 
   /* ---- single cream theme ------------------------------------------------------ */
   document.body.classList.add("creme");
-  Chart.defaults.color = "#6f6a5c";
+  Chart.defaults.color = "#888888";
 
   /* ---- app-bar global player search ------------------------------------------- */
   $("#ab-search").addEventListener("change", () => {
