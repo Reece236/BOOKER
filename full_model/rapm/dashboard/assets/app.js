@@ -309,7 +309,7 @@
     { key: "_waaRank", label: "#", text: true,
       cell: (r) => `<span class="rankcell" title="rank blends value delivered (WAA) with per-minute quality (BOOKER rate), 50/50 by season z-score">${r._waaRank != null ? r._waaRank : "—"}</span>` },
     { key: "player", label: "Player", text: true, cell: (r) => `<span class="namecell">${r.player}</span>` },
-    { key: "team", label: "Team", text: true, cell: (r) => `<span class="team-tag">${r.team}</span>` },
+    { key: "team", label: "Team", text: true, cell: (r) => `${ttag(r.team)}` },
     { key: "season", label: "Season", cell: (r) => seasonLabel(r.season) },
     { key: "grade", label: "Grade", text: true,
       cell: (r) => r.grade != null ? `<span class="grade grade-${(r.gradeLetter||"").replace("+","p").replace("-","m")}" title="sticky age-curved team-independent grade">${r.gradeLetter} <small>${r.grade}</small></span>` : "\u2014" },
@@ -716,7 +716,7 @@
       (usageNote ? `<p class="result-note">${usageNote.trim()}</p>` : "") +
       `<div class="bf-list">` + rows.slice(0, 6).map((r, i) =>
         `<div class="bf-row"><span class="bf-rank">${i + 1}</span>` +
-        `<span class="bf-team"><span class="team-tag">${r.team}</span> ${teamName(r.team)}</span>` +
+        `<span class="bf-team">${tname(r.team)}</span>` +
         `<span class="bf-fill">fills ${r.fill && r.fill.c > 1 ? r.fill.name : "depth"}</span>` +
         `<span class="bf-delta">fit ${Math.round(r.score)}</span></div>`).join("") + `</div>`;
     panel.hidden = false;
@@ -870,7 +870,7 @@
 
     const tcols = [
       ["season", "Season", (r) => seasonLabel(r.season), true],
-      ["team", "Team", (r) => `<span class="team-tag">${r.team}</span>`, true],
+      ["team", "Team", (r) => `${ttag(r.team)}`, true],
       ["rankModel", "Rank", (r) => "#" + (r.rankModel != null ? r.rankModel : r.rank)],
       ["grade", "Grade", (r) => r.grade != null
         ? `<span title="Sticky, age-curved, team-independent grade">${r.gradeLetter} <small>${r.grade}</small></span>` : "\u2014", true],
@@ -958,20 +958,30 @@
       const yrs = Array.from(new Set(D.teamPred.map((t) => t.season))).sort((a, b) => b - a);
       fcSel.innerHTML = `<option value="all">All seasons</option>` +
         yrs.map((s) => `<option value="${s}">${seasonLabel(s)}</option>`).join("");
-      fcSel.addEventListener("change", renderTeamTable);
+      fcSel.addEventListener("change", () => { renderTeamTable(); drawScatter(); });
       defaultSeason(fcSel);
       fcSel.dataset.init = "1";
     }
     renderTeamTable();
 
-    // scatter
+    drawScatter();
+
+    drawRmse();
+    renderPreseason();
+    renderTimeline();
+  }
+  function drawScatter() {
     destroy("scatter");
-    const pts = D.teamPred.map((t) => ({ x: t.actualWins, y: t.predWins, s: t.season, team: t.team }));
+    const sv = $("#f-fc-season").value, one = sv !== "all";
+    const pts = D.teamPred.filter((t) => !one || t.season === +sv)
+      .map((t) => ({ x: t.actualWins, y: t.predWins, s: t.season, team: t.team }));
     charts.scatter = new Chart($("#scatter-chart"), {
       type: "scatter",
       data: { datasets: [
         { label: "team-season", data: pts,
-          pointBackgroundColor: "rgba(122,40,32,.55)", pointBorderColor: COL.paper, pointRadius: 4, pointHoverRadius: 6 },
+          pointStyle: one ? pts.map((p) => logoImg(p.team, 22)) : "circle",
+          pointBackgroundColor: pts.map((p) => teamRGBA(p.team, .65)), pointBorderColor: COL.paper,
+          pointRadius: one ? 11 : 4, pointHoverRadius: one ? 13 : 6 },
         { type: "line", label: "perfect", data: [{ x: 12, y: 12 }, { x: 74, y: 74 }],
           borderColor: COL.neg, borderDash: [6, 5], borderWidth: 1.5, pointRadius: 0, fill: false },
       ]},
@@ -989,15 +999,16 @@
       },
     });
 
-    // rmse by year
+  }
+  function drawRmse() {
     destroy("rmse");
     const folds = D.metrics.filter((m) => m.season != null);
     charts.rmse = new Chart($("#rmse-chart"), {
-      type: "bar",
+      type: "bar", plugins: [baselinePlugin()],
       data: {
         labels: folds.map((f) => f.label),
         datasets: [{ label: "WAA out-of-sample", data: folds.map((f) => f.winsRmse),
-          backgroundColor: "rgba(122,40,32,.78)", borderRadius: 0 }],
+          backgroundColor: "rgba(0,143,213,.85)", borderRadius: 0 }],
       },
       options: {
         maintainAspectRatio: false,
@@ -1006,15 +1017,10 @@
           annotation: false,
           tooltip: { callbacks: { label: (c) => `RMSE ${fmt(c.raw,1)}` } },
         },
-        scales: { y: { beginAtZero: true, title: { display: true, text: "Wins RMSE" }, grid: { color: COL.grid } },
+        scales: { y: { beginAtZero: true, suggestedMax: Math.ceil((D.baselines.predict41 || 12) + 1.5), title: { display: true, text: "Wins RMSE" }, grid: { color: COL.grid } },
                   x: { grid: { display: false } } },
       },
     });
-    // baseline reference lines drawn via a tiny plugin
-    drawBaselines();
-
-    renderPreseason();
-    renderTimeline();
   }
 
   /* ---- preseason projection table -------------------------------------- */
@@ -1032,7 +1038,7 @@
     drawPreseason();
   }
   const PRE_COLS = [
-    ["team", "Team", (r) => `<span class="team-tag">${r.team}</span> ${teamName(r.team)}`, true],
+    ["team", "Team", (r) => `${tname(r.team)}`, true],
     ["predNet", "Pred Net", (r) => signed(r.predNet, 1)],
     ["projWins", "Proj W", (r) => `<b title="schedule-sim mean \u2014 converts net to wins through the real schedule (beats the linear map out-of-sample)">${fmt(pw(r), 1)}</b>`],
     ["range", "Sim range (10\u201390%)", (r) => `${r.p10}\u2013${r.p90}`, true],
@@ -1087,30 +1093,20 @@
     const yr = +$("#f-tl-season").value;
     const rows = D.timeline.filter((t) => t.season === yr);
     const teams = Array.from(new Set(rows.map((r) => r.team)));
-    // colour each line by its final projected wins (sepia->oxblood ramp)
-    const finals = {};
-    teams.forEach((t) => {
-      const last = rows.filter((r) => r.team === t).sort((a, b) => a.frac - b.frac).slice(-1)[0];
-      finals[t] = last ? last.projFinal : 41;
-    });
-    const lo = Math.min(...Object.values(finals)), hi = Math.max(...Object.values(finals));
-    const ramp = (v) => {
-      const f = hi > lo ? (v - lo) / (hi - lo) : 0.5;
-      const r = Math.round(150 + f * 60), g = Math.round(120 - f * 70), b = Math.round(70 - f * 35);
-      return `rgba(${r},${g},${b},.8)`;
-    };
     const datasets = teams.map((t) => {
       const d = rows.filter((r) => r.team === t).sort((a, b) => a.frac - b.frac);
       return { label: t, data: d.map((r) => ({ x: Math.round(r.frac * 100), y: r.projFinal })),
-        borderColor: ramp(finals[t]), backgroundColor: ramp(finals[t]),
-        borderWidth: 1.4, pointRadius: 0, pointHoverRadius: 4, tension: 0.25 };
+        borderColor: teamRGBA(t, .75), backgroundColor: teamRGBA(t, .75),
+        pointStyle: d.map((_, i) => i === d.length - 1 ? logoImg(t, 18) : "circle"),
+        pointRadius: d.map((_, i) => i === d.length - 1 ? 9 : 0),
+        borderWidth: 1.6, pointHoverRadius: 4, tension: 0.25 };
     });
     destroy("timeline");
     charts.timeline = new Chart($("#timeline-chart"), {
       type: "line",
       data: { datasets },
       options: {
-        maintainAspectRatio: false, interaction: { mode: "nearest", intersect: false },
+        maintainAspectRatio: false, layout: { padding: { right: 12 } }, clip: false, interaction: { mode: "nearest", intersect: false },
         plugins: { legend: { display: false },
           tooltip: { callbacks: { title: (c) => `${c[0].raw.x}% of season`,
             label: (c) => `${c.dataset.label}: proj ${fmt(c.raw.y, 1)} W` } } },
@@ -1121,9 +1117,7 @@
       },
     });
     const fin = D.timeline.filter((t) => t.season === yr && t.actualWins != null);
-    $("#tl-note").textContent = fin.length
-      ? "Lines converge toward each team's realized win total as the season is played out."
-      : "Live trajectory \u2014 actual final wins not yet known.";
+    $("#tl-note").textContent = "";
   }
 
   /* ===================================================================== *
@@ -1202,8 +1196,8 @@
   }
   const GO_COLS = [
     ["date", "Date", (r) => r.date, true],
-    ["away", "Away", (r) => `<span class="team-tag">${r.away}</span>`, true],
-    ["home", "Home", (r) => `<span class="team-tag">${r.home}</span>`, true],
+    ["away", "Away", (r) => `${ttag(r.away)}`, true],
+    ["home", "Home", (r) => `${ttag(r.home)}`, true],
     ["modelPHome", "BOOKER P(home), actives", (r) => pctCell(r.modelPHome)],
     ["marketPHome", "Market P(home)", (r) => r.marketPHome == null ? "\u2014" : pctCell(r.marketPHome)],
     ["edge", "Edge", (r) => r.marketPHome == null ? "\u2014" : edgeCell(r)],
@@ -1247,35 +1241,32 @@
     return `<span class="prob-bar"><span class="bar-cell"><span class="bar" style="width:${w}%"></span>` +
            `<span>${(p * 100).toFixed(0)}%</span></span></span>`;
   }
-  function drawBaselines() {
-    const ch = charts.rmse; if (!ch) return;
+  // baseline reference lines for the RMSE chart only (inline plugin, not Chart.register:
+  // a global registration drew these lines on every chart created afterwards)
+  function baselinePlugin() {
     const refs = [
-      { v: D.baselines.predict41, c: COL.neg, t: "predict-41 (12.0)" },
-      { v: D.baselines.oldBox, c: COL.grey, t: "old box, retrodictive (9.0)" },
+      { v: D.baselines.predict41, c: COL.neg, t: `predict-41 (${fmt(D.baselines.predict41, 1)})` },
+      { v: D.baselines.oldBox, c: COL.grey, t: `old box, retrodictive (${fmt(D.baselines.oldBox, 1)})` },
     ];
-    ch.options.plugins.tooltip.enabled = true;
-    if (!ch.$refs) {
-      ch.$refs = {
-        id: "refs",
-        afterDraw(c) {
-          const { ctx, chartArea: a, scales: { y } } = c;
-          refs.forEach((r) => {
-            const yy = y.getPixelForValue(r.v);
-            ctx.save();
-            ctx.strokeStyle = r.c; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5;
-            ctx.beginPath(); ctx.moveTo(a.left, yy); ctx.lineTo(a.right, yy); ctx.stroke();
-            ctx.setLineDash([]); ctx.fillStyle = r.c; ctx.font = "11px Arial, Helvetica, sans-serif"; ctx.textAlign = "right";
-            ctx.fillText(r.t, a.right - 4, yy - 4); ctx.restore();
-          });
-        },
-      };
-    }
-    Chart.register(ch.$refs); ch.update();
+    return {
+      id: "refs",
+      afterDraw(c) {
+        const { ctx, chartArea: a, scales: { y } } = c;
+        refs.forEach((r) => {
+          const yy = y.getPixelForValue(r.v);
+          ctx.save();
+          ctx.strokeStyle = r.c; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.5;
+          ctx.beginPath(); ctx.moveTo(a.left, yy); ctx.lineTo(a.right, yy); ctx.stroke();
+          ctx.setLineDash([]); ctx.fillStyle = r.c; ctx.font = "11px " + Chart.defaults.font.family; ctx.textAlign = "right";
+          ctx.fillText(r.t, a.right - 4, yy - 4); ctx.restore();
+        });
+      },
+    };
   }
 
   const TEAM_COLS = [
     ["season", "Season", (r) => seasonLabel(r.season), true],
-    ["team", "Team", (r) => `<span class="team-tag">${r.team}</span> ${teamName(r.team)}`, true],
+    ["team", "Team", (r) => `${tname(r.team)}`, true],
     ["actualWins", "Actual W", (r) => r.actualWins],
     ["predWins", "Pred W", (r) => fmt(r.predWins, 1)],
     ["winErr", "Error", (r) => `<span class="${Math.abs(r.winErr) <= 5 ? "pos" : "neg"}">${signed(r.winErr, 1)}</span>`],
@@ -1512,13 +1503,13 @@
     return `<div class="lb-trade"><div class="fp-sub">Two-alpha check (top ${LB_TRADE_TOP} in minutes, USG ≥ ${LB_ALPHA_USG}%)</div>` + list.map((t) => {
       const nm = (arr) => arr.map((p) => p.player).join(" + ");
       if (t.kind === "new") return `<div class="lb-item lb-bad"><span class="lb-ic" aria-hidden="true">✕</span><div class="lb-body">`
-        + `<div class="lb-head"><span class="lb-name"><span class="team-tag">${t.team}</span> two-alpha created</span><span class="lb-val">${nm(t.after)}</span></div>`
+        + `<div class="lb-head"><span class="lb-name">${ttag(t.team)} two-alpha created</span><span class="lb-val">${nm(t.after)}</span></div>`
         + `<div class="lb-why">${MSG}</div></div></div>`;
       if (t.kind === "removed") return `<div class="lb-item lb-ok"><span class="lb-ic" aria-hidden="true">✓</span><div class="lb-body">`
-        + `<div class="lb-head"><span class="lb-name"><span class="team-tag">${t.team}</span> two-alpha removed</span><span class="lb-val">was ${nm(t.before)}</span></div>`
+        + `<div class="lb-head"><span class="lb-name">${ttag(t.team)} two-alpha removed</span><span class="lb-val">was ${nm(t.before)}</span></div>`
         + `<div class="lb-why">${MSG}</div></div></div>`;
       return `<div class="lb-item lb-warn"><span class="lb-ic" aria-hidden="true">!</span><div class="lb-body">`
-        + `<div class="lb-head"><span class="lb-name"><span class="team-tag">${t.team}</span> two-alpha unchanged</span><span class="lb-val">${nm(t.after)}</span></div>`
+        + `<div class="lb-head"><span class="lb-name">${ttag(t.team)} two-alpha unchanged</span><span class="lb-val">${nm(t.after)}</span></div>`
         + `<div class="lb-why">${MSG}</div></div></div>`;
     }).join("") + `</div>`;
   }
@@ -2087,7 +2078,7 @@
     const teamCard = (team, w0, dW, ch0, ch1, out, gets) => {
       const dch = (ch1 - ch0) * 100;
       return `<div class="sb-card">
-        <div class="sb-team"><span class="team-tag">${team}</span> ${teamName(team)}</div>
+        <div class="sb-team">${tname(team)}</div>
         <div class="sb-hero">
           <div class="sb-hlbl">Championship odds</div>
           <div class="sb-hval">${(ch0 * 100).toFixed(1)}<span class="sb-to">\u2192</span><b class="${dch >= 0 ? "pos" : "neg"}">${(ch1 * 100).toFixed(1)}%</b></div>
@@ -2136,7 +2127,7 @@
     };
     const impactRow = (team, out, inc) => {
       const o = sideAgg(out), i = sideAgg(inc);
-      return `<div class="ti-team"><div class="ti-name"><span class="team-tag">${team}</span> sends ${out.length}, gets ${inc.length}</div>` +
+      return `<div class="ti-team"><div class="ti-name">${ttag(team)} sends ${out.length}, gets ${inc.length}</div>` +
         `<div class="ti-grid">` +
         `<div><span class="ti-k">Offense skill</span>${dCell(o.off, i.off, 0)}</div>` +
         `<div><span class="ti-k">Defense skill</span>${dCell(o.def, i.def, 0)}</div>` +
@@ -2153,7 +2144,7 @@
     const fitRow = (team, out, inc) => {
       const before = teamFit(tradeRoster(team)), after = teamFit(rosterAfter(team, out, inc));
       if (!before || !after) {
-        return `<div class="ti-team"><div class="ti-name"><span class="team-tag">${team}</span> roster fit — insufficient style data</div></div>`;
+        return `<div class="ti-team"><div class="ti-name">${ttag(team)} roster fit — insufficient style data</div></div>`;
       }
       const cells = before.map((b, i) => {
         const a = after[i], d = a.val - b.val, cls = d >= 0 ? "pos" : "neg";
@@ -2161,7 +2152,7 @@
         return `<div><span class="ti-k">${b.name}${gap}</span>${Math.round(b.val)} → ${Math.round(a.val)} ` +
           `<span class="${cls}">(${d >= 0 ? "+" : ""}${Math.round(d)})</span></div>`;
       }).join("");
-      return `<div class="ti-team"><div class="ti-name"><span class="team-tag">${team}</span> rotation balance (percentile)</div><div class="ti-grid">${cells}</div></div>`;
+      return `<div class="ti-team"><div class="ti-name">${ttag(team)} rotation balance (percentile)</div><div class="ti-grid">${cells}</div></div>`;
     };
     let fit = document.getElementById("trade-fit");
     if (!fit) { fit = document.createElement("div"); fit.id = "trade-fit"; fit.className = "panel"; imp.insertAdjacentElement("afterend", fit); }
@@ -2179,7 +2170,7 @@
       "<th>True Value</th><th>Market AAV</th><th>Surplus</th><th>Tier</th></tr>";
     $("#trade-contract-table tbody").innerHTML = contractRows.map((p) => {
       const tier = p.waaTotal >= 6 ? "max" : p.waaTotal >= 3.5 ? "star" : p.waaTotal >= 1.5 ? "starter" : "MLE band";
-      return `<tr><td class="col-text namecell">${p.player}</td><td><span class="team-tag">${p.team}</span></td>` +
+      return `<tr><td class="col-text namecell">${p.player}</td><td>${ttag(p.team)}</td>` +
         `<td>${p.age || "\u2014"}</td><td>${signed(p.waaTotal, 1)}</td>` +
         `<td>${money(p.fairAav2026)}</td><td>${money(p.marketAav2026)}${p.isKnownDeal ? "*" : ""}</td>` +
         `<td class="${p.surplus >= 0 ? "pos" : "neg"}">${money(p.surplus)}</td>` +
@@ -2193,7 +2184,7 @@
     $("#trade-table thead").innerHTML =
       "<tr><th>Team</th><th>Proj wins before</th><th>Proj wins after</th><th>Delta</th><th>Net before</th><th>Net after</th></tr>";
     $("#trade-table tbody").innerHTML = rows.map((r) =>
-      `<tr><td><span class="team-tag">${r.team}</span> ${teamName(r.team)}</td>` +
+      `<tr><td>${tname(r.team)}</td>` +
       `<td>${fmt(r.before, 1)}</td><td><b>${fmt(r.after, 1)}</b></td>` +
       `<td class="${r.after - r.before >= 0 ? "pos" : "neg"}">${signed(r.after - r.before, 1)}</td>` +
       `<td>${signed(r.netB, 1)}</td><td>${signed(r.netA, 1)}</td></tr>`).join("");
@@ -2208,7 +2199,7 @@
     $("#trade-table thead").innerHTML =
       "<tr><th>Team</th><th>Preseason proj W</th><th>Pred net</th><th>Playoff %</th></tr>";
     $("#trade-table tbody").innerHTML = pre.map((r) =>
-      `<tr><td><span class="team-tag">${r.team}</span> ${teamName(r.team)}</td>` +
+      `<tr><td>${tname(r.team)}</td>` +
       `<td><b>${fmt(r.projWins, 1)}</b></td><td>${signed(r.predNet, 1)}</td>` +
       `<td>${(r.pPlayoff * 100).toFixed(0)}%</td></tr>`).join("");
   }
@@ -2301,7 +2292,7 @@
       }).join("");
       return `<tr class="clickable" data-pid="${p.pid}" data-season="${p.season}">` +
         `<td>${i + 1}</td><td class="col-text">${p.player}</td>` +
-        `<td><span class="team-tag">${p.team}</span></td><td>${p.min.toLocaleString()}</td>${cells}</tr>`;
+        `<td>${ttag(p.team)}</td><td>${p.min.toLocaleString()}</td>${cells}</tr>`;
     }).join("");
     $$("#ld-table tbody tr.clickable").forEach((tr) =>
       tr.addEventListener("click", () => openPlayer(+tr.dataset.pid)));
@@ -2478,8 +2469,32 @@
   };
   const FM = { games: D.games || [], pg: D.playerGames || {}, gameR: null,
                date: null, mtab: "ratings", curGi: null, standMode: null };
-  const tmono = (ab, cls) =>
-    `<span class="tm ${cls || ""}" style="background:${TEAM_COLOR[ab] || "#555"}">${ab}</span>`;
+  // official NBA logos (data_ingest/fetch_team_logos.py -> assets/logos/{ABBR}.svg)
+  const tmono = (ab, cls) => TEAM_COLOR[ab]
+    ? `<span class="tm ${cls || ""}"><img src="assets/logos/${ab}.svg" alt="${ab}" title="${teamName(ab)}" loading="lazy"></span>`
+    : `<span class="tm tm-txt ${cls || ""}">${ab}</span>`;
+  const tname = (ab) => TEAM_COLOR[ab]
+    ? `<span class="team-tag team-name"><img src="assets/logos/${ab}.svg" alt="" loading="lazy">${teamName(ab)}</span>` : teamName(ab);
+  // table chip: small logo + abbreviation (plain chip for FA / unknown codes)
+  function ttag(ab) {
+    return TEAM_COLOR[ab]
+      ? `<span class="team-tag"><img src="assets/logos/${ab}.svg" alt="" loading="lazy">${ab}</span>`
+      : `<span class="team-tag">${ab == null ? "" : ab}</span>`;
+  }
+  // logo as a Chart.js point marker; charts redraw once the SVG has loaded
+  const _logoImg = {};
+  function logoImg(ab, px) {
+    const k = ab + ":" + px;
+    if (_logoImg[k]) return _logoImg[k];
+    const im = new Image(px, px);
+    im.onload = () => Object.values(charts).forEach((c) => c && c.draw && c.draw());
+    im.src = `assets/logos/${ab}.svg`;
+    return (_logoImg[k] = im);
+  }
+  const teamRGBA = (ab, a) => {
+    const h = (TEAM_COLOR[ab] || "#888888").slice(1);
+    return `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},${a})`;
+  };
   const rbCls = (r) => r >= 9 ? "rb-blu" : r >= 8 ? "rb-brt" : r >= 7 ? "rb-grn" : r >= 6 ? "rb-org" : "rb-red";
   const rbadge = (r, big) => r == null ? "" :
     `<span class="rb ${big ? "big " : ""}${rbCls(r)}">${Number(r).toFixed(1)}</span>`;
@@ -3129,7 +3144,7 @@
         const m = tsMotm(e);
         const who = (x) => x ? `${lastName(x.n)} ${rbadge(x.r)}` : "—";
         return `<tr class="clickable" data-gi="${e.gi}"><td class="col-text">${dShort(e.g.date)}</td>
-          <td class="col-text">${e.home ? "vs" : "@"} <span class="team-tag">${e.opp}</span></td>
+          <td class="col-text">${e.home ? "vs" : "@"} ${ttag(e.opp)}</td>
           <td class="col-text"><b class="${e.won ? "pos" : "neg"}">${e.won ? "W" : "L"}</b> ${e.my}–${e.op}${up ? ` <span class="ts-upset" title="${e.won ? "won as the model underdog" : "lost as the model favourite"}">${e.won ? "upset W" : "upset L"}</span>` : ""}</td>
           <td>${e.p != null ? Math.round(e.p * 100) + "%" : "—"}</td>
           <td class="col-text ts-who">${who(m && m.me)}</td><td class="col-text ts-who">${who(m && m.op)}</td></tr>`;
@@ -3141,7 +3156,7 @@
       <th title="model win probability for this team">Win %</th><th title="opponent's current net rating">Opp net</th><th title="opponent's projected wins now">Opp proj W</th></tr></thead><tbody>` +
       list.map((e) => { const op = X.T[e.opp] || {};
         return `<tr class="clickable" data-gi="${e.gi}"><td class="col-text">${dHuman(e.g.date)}</td>
-          <td class="col-text">${e.home ? "vs" : "@"} <span class="team-tag">${e.opp}</span></td>
+          <td class="col-text">${e.home ? "vs" : "@"} ${ttag(e.opp)}</td>
           <td>${e.p != null ? `<span class="ts-wp" style="background:${pctColor(e.p * 100, 0.28)}">${Math.round(e.p * 100)}%</span>` : "—"}</td>
           <td>${op.net != null ? signed(op.net, 1) : "—"}</td><td>${op.nowW != null ? op.nowW.toFixed(1) : "—"}</td></tr>`;
       }).join("") + `</tbody></table></div>`;
@@ -3212,7 +3227,8 @@
         { type: "line", label: "pre p90", data: flat(p90), borderWidth: 0, pointRadius: 0, fill: false },
         { type: "line", label: "Preseason 10–90%", data: flat(p10), borderWidth: 0, pointRadius: 0, fill: "-1", backgroundColor: "rgba(20,19,16,.06)" },
         { type: "line", label: "Preseason projection", data: flat(pre), borderColor: "rgba(20,19,16,.45)", borderDash: [5, 4], borderWidth: 1.2, pointRadius: 0 },
-        { type: "line", label: "Projected final wins", data: path, borderColor: TEAM_COLOR[o.team] || COL.ink, backgroundColor: TEAM_COLOR[o.team] || COL.ink, borderWidth: 2.2, pointRadius: 2.5, tension: .2 },
+        { type: "line", label: "Projected final wins", data: path, borderColor: TEAM_COLOR[o.team] || COL.ink, backgroundColor: TEAM_COLOR[o.team] || COL.ink, borderWidth: 2.2, tension: .2,
+          pointStyle: path.map((_, i) => i === path.length - 1 ? logoImg(o.team, 26) : "circle"), pointRadius: path.map((_, i) => i === path.length - 1 ? 13 : 2.5) },
         { type: "line", label: "Today 10–90%", data: band(lo ? lo.p90 : null), showLine: false, pointStyle: "line", pointRadius: 8, pointBorderWidth: 2, borderColor: COL.ink },
         { type: "line", label: "today p10", data: band(lo ? lo.p10 : null), showLine: false, pointStyle: "line", pointRadius: 8, pointBorderWidth: 2, borderColor: COL.ink },
       ] },
@@ -3565,7 +3581,7 @@
     const cols = [
       ...(all ? [{ k: "year", label: "Year", cell: (p) => p.year }] : []),
       { k: "pick", label: "Pick", cell: (p) => p.pick },
-      { k: "team", label: "Team", text: true, cell: (p) => `<span class="team-tag">${p.team}</span>${p.draftedBy ? ` <small class="muted">(via ${p.draftedBy})</small>` : ""}` },
+      { k: "team", label: "Team", text: true, cell: (p) => `${ttag(p.team)}${p.draftedBy ? ` <small class="muted">(via ${p.draftedBy})</small>` : ""}` },
       { k: "player", label: "Player", text: true, cell: (p) => p.pid ? `<a href="#" data-pid="${p.pid}">${p.player}</a>` : p.player },
       { k: "college", label: "From", text: true, cell: (p) => `<small>${p.college || "\u2014"}</small>` },
       { k: "gm", label: "GM", text: true, cell: (p) => `<small>${p.gm || "\u2014"}</small>` },

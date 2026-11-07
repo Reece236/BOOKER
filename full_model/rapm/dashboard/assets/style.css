@@ -738,3 +738,12 @@ table.grid.ts-roster tbody td,table.grid.ts-roster thead th{padding-left:7px; pa
 .more-item b{font-size:15px}
 .more-item:hover b{color:var(--accent)}
 @media (max-width:640px){ .more-grid{columns:1} }
+
+/* ===== team logos (official NBA SVGs in assets/logos) ===== */
+.tm{background:none; color:var(--ink)}
+.tm img{width:100%; height:100%; object-fit:contain; display:block}
+.tm.tm-txt{background:#777; color:#fff}
+.team-tag{display:inline-flex; align-items:center; gap:4px; background:none; padding:0; min-width:0; text-align:left}
+.team-tag img{width:16px; height:16px; object-fit:contain; flex:0 0 16px}
+.team-tag.team-name{font-family:var(--sans); font-size:13px; letter-spacing:0; font-weight:400}
+.team-tag{vertical-align:middle}
