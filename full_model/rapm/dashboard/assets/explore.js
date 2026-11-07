@@ -88,7 +88,10 @@
   // box score: actual (season totals / per game), expected (walk-forward, made before the season)
   const BOX = [["g", "Games", "int"], ["mpg", "Minutes per game", "num"], ["pts", "Points per game", "num"], ["reb", "Rebounds per game", "num"],
     ["ast", "Assists per game", "num"], ["stl", "Steals per game", "num"], ["blk", "Blocks per game", "num"], ["tpm", "3PM per game", "num"],
-    ["tov", "Turnovers per game", "num"], ["ts_pct", "True shooting %", "pct"], ["fg3_pct", "3P%", "pct"]];
+    ["tov", "Turnovers per game", "num"], ["ts_pct", "True shooting %", "pct"], ["fg3_pct", "3P%", "pct"],
+    ["fga", "FGA per game", "num"], ["fg3a", "3PA per game", "num"], ["fta", "FTA per game", "num"], ["oreb", "Offensive rebounds per game", "num"],
+    ["dreb", "Defensive rebounds per game", "num"], ["pf", "Fouls per game", "num"], ["ft_pct", "FT%", "pct"],
+    ["fg3a_rate", "3PA rate (3PA/FGA)", "pct"], ["ft_rate", "FT rate (FTA/FGA)", "pct"]];
   BOX.forEach(([k, l, kind]) => {
     if (XC.includes(k)) ME.push([k, l, "Box score", kind, xv(k)]);
   });
@@ -226,10 +229,10 @@
     ["Hot starts this season", `season:${LIVE} live_gp>=3 sort:-live_dr cols:live_gp,live_pts,live_gr,live_dr,booker,xpts`],
   ];
   const sq = parse(`season:${LAST_DONE} min>=1000 sort:-booker cols:age,min,booker,off,def,waa,grade`, { season: String(LAST_DONE), cols: [] }).q;
-  const st = { base: String(LAST_DONE), minMin: 1000, team: "", x: { m: "off", o: 0 }, y: { m: "def", o: 0 }, c: { m: "age", o: 0 },
-               q: "", labels: true, trend: true, ident: false, useSearch: false };
+  const st = { base: String(LAST_DONE), team: "", x: { m: "off", o: 0 }, y: { m: "def", o: 0 }, c: null, size: null, cmode: "team",
+               filters: [{ m: "min", o: 0, op: ">=", v: 1000 }], hl: [], labels: true, trend: false, ident: false, avg: true, useSearch: false };
   function saveHash() {
-    const s = view === "search" ? { v: view, q: serialize(sq) } : view === "chart" ? { v: view, s: st } : { v: view };
+    const s = view === "search" ? { v: view, q: serialize(sq) } : view === "chart" ? { v: view, mode: cmode, s: cmode === "team" ? stt : st } : { v: view };
     try { history.replaceState(null, "", "#explore=" + encodeURIComponent(JSON.stringify(s))); } catch (e) { /* file:// */ }
   }
   function loadHash() {
@@ -238,7 +241,8 @@
       const s = JSON.parse(decodeURIComponent(h[1]));
       if (s.v) view = s.v;
       if (s.q) Object.assign(sq, parse(s.q, sq).q);
-      if (s.s) Object.assign(st, s.s);
+      if (s.mode === "team") { cmode = "team"; if (s.s) Object.assign(stt, s.s); }
+      else if (s.s) Object.assign(st, s.s);
       return true;
     } catch (e) { return false; }
   }
@@ -376,13 +380,15 @@
     $("#sq-plot").onclick = () => {
       const [a, b] = cols.length >= 2 ? cols : [{ m: "off", o: 0 }, { m: "def", o: 0 }];
       Object.assign(st, { x: { m: a.m, o: a.o || 0 }, y: { m: b.m, o: b.o || 0 }, base: R.seasons.length > 1 ? String(sq.season) : String(R.seasons[0]),
-                          team: sq.team, useSearch: true, minMin: 0, ident: sameUnit(a.m, b.m) });
+                          team: sq.team, useSearch: true, filters: [], hl: [], ident: sameUnit(a.m, b.m) });
+      cmode = "player";
       view = "chart"; render();
     };
   }
   const SHORT = { booker: "BOOKER", off: "OFF", def: "DEF", waa: "WAA", waa_off: "WAA off", waa_def: "WAA def", min: "MIN", min_act: "MIN played",
     age: "Age", grade: "Grade", proj_next: "PROJ next", value: "Value $M", salary: "AAV $M", surplus: "Surplus $M", real_pm: "On-court +/-",
-    g: "G", mpg: "MPG", pts: "PTS", reb: "REB", ast: "AST", stl: "STL", blk: "BLK", tpm: "3PM", tov: "TOV", ts_pct: "TS%", fg3_pct: "3P%", pts36: "PTS/36" };
+    g: "G", mpg: "MPG", pts: "PTS", reb: "REB", ast: "AST", stl: "STL", blk: "BLK", tpm: "3PM", tov: "TOV", ts_pct: "TS%", fg3_pct: "3P%", pts36: "PTS/36",
+    fga: "FGA/G", fg3a: "3PA/G", fta: "FTA/G", oreb: "OREB", dreb: "DREB", pf: "PF", ft_pct: "FT%", fg3a_rate: "3PAr", ft_rate: "FTr" };
   function short(c) {
     const m = M[c.m], f = fam(c.m);
     let s = SHORT[c.m];
@@ -392,135 +398,357 @@
   }
 
   /* ================================================================ chart builder */
+  // One scatter engine for two populations: player-seasons (registry M) and team-seasons
+  // (registry TM: team results + roster aggregates of player metrics). Savant-style controls
+  // (axis pickers, stacked filters, highlight chips, colour/size encodings, league-average
+  // guides) drawn in the site's 538 look (headline title, hairline grid, source line).
   const fam = (id) => id.replace(/^x(?=[a-z])/, "").replace(/_oe$/, "").replace(/^min_act$/, "min");
   const sameUnit = (a, b) => !!M[a] && !!M[b] && (fam(a) === fam(b) || (M[a].group === "Expected" && fam(a) === b) || (M[b].group === "Expected" && fam(b) === a));
+  const TCOL = () => window.BOOKER_TEAM_COLOR || {};
+  const TNAME = (t) => (D.teamNames && D.teamNames[t]) || t;
+
+  /* ---------- team registry: team-season contexts built from the player population */
+  const TEAM_OK = (t) => !!t && /^[A-Z]{3}$/.test(t) && t !== "TOT";
+  const NATIVE = {};
+  const nat = (t, s) => (NATIVE[t + ":" + s] = NATIVE[t + ":" + s] || {});
+  const setIf = (o, k, v) => { if (num(v)) o[k] = v; };
+  (D.teamPred || []).forEach((r) => { const o = nat(r.team, r.season); setIf(o, "wins", r.actualWins); setIf(o, "net", r.actualNet); setIf(o, "predWins", r.predWins); });
+  (D.preseason || []).forEach((r) => { const o = nat(r.team, r.season); setIf(o, "preW", num(r.projWins) ? r.projWins : r.simMean);
+    setIf(o, "preNet", r.predNet); setIf(o, "pPO", r.pPlayoff); setIf(o, "pCh", r.pChamp); setIf(o, "wins", r.actualWins); });
+  ((D.liveOdds && D.liveOdds.rows) || []).forEach((r) => { const o = nat(r.team, LIVE); setIf(o, "nowW", r.projWins); setIf(o, "nowNet", r.net);
+    setIf(o, "nowPO", r.pPlayoff); setIf(o, "nowCh", r.pChamp); });
+  const _TS = {};
+  function teamSeason(season) {
+    if (_TS[season]) return _TS[season];
+    const out = {};
+    population([season]).forEach((c) => { const t = teamOf(c); if (!TEAM_OK(t)) return;
+      (out[t] = out[t] || { team: t, season, roster: [], memo: {} }).roster.push(c); });
+    Object.values(out).forEach((T) => (T.n = NATIVE[T.team + ":" + season] || {}));
+    return (_TS[season] = out);
+  }
+  const wMin = (c) => (num(c.x.min) && c.x.min > 0 ? c.x.min : num(c.p.min) && c.p.min > 0 ? c.p.min : 0);
+  function wavg(T, f) {
+    let s = 0, w = 0;
+    T.roster.forEach((c) => { const v = f(c), m = wMin(c); if (num(v) && m > 0) { s += v * m; w += m; } });
+    return w > 0 ? s / w : null;
+  }
+  function tsum(T, f) { let s = 0, k = 0; T.roster.forEach((c) => { const v = f(c); if (num(v)) { s += v; k++; } }); return k ? s : null; }
+  // team per-game total from player per-game rows: sum(stat x games) / team games, where team
+  // games = minutes of the same players / 241 (keeps numerator and denominator consistent)
+  function perGame(T, k) {
+    let tot = 0, mins = 0;
+    T.roster.forEach((c) => { const x = c.x; if (num(x[k]) && num(x.g) && num(x.min) && x.min > 0) { tot += x[k] * x.g; mins += x.min; } });
+    return mins > 0 ? tot / (mins / 241) : null;
+  }
+  function ratio(T, a, b) { const A = perGame(T, a), B = perGame(T, b); return num(A) && num(B) && B > 0 ? A / B : null; }
+  const pget = (id) => (c) => { const m = M[id]; if (!m) return null; const v = m.get(c); return num(v) ? (m.kind === "money" ? v / 1e6 : v) : null; };
+  const TE = [
+    ["t_wins", "Wins (actual)", "Results", "num", (T) => T.n.wins],
+    ["t_net", "Net rating (actual)", "Results", "num", (T) => T.n.net],
+    ["t_prew", "Preseason projected wins", "Results", "num", (T) => T.n.preW],
+    ["t_wvp", "Wins vs preseason projection", "Results", "num", (T) => (num(T.n.wins) && num(T.n.preW) ? T.n.wins - T.n.preW : null)],
+    ["t_prenet", "Preseason projected net", "Results", "num", (T) => T.n.preNet],
+    ["t_ppo", "Preseason playoff odds", "Results", "pct", (T) => T.n.pPO],
+    ["t_pch", "Preseason title odds", "Results", "pct", (T) => T.n.pCh],
+    ["t_noww", `${lab(LIVE)} projected wins now`, "Results", "num", (T) => T.n.nowW],
+    ["t_nownet", `${lab(LIVE)} net rating now`, "Results", "num", (T) => T.n.nowNet],
+    ["t_nowpo", `${lab(LIVE)} playoff odds now`, "Results", "pct", (T) => T.n.nowPO],
+    ["t_nowch", `${lab(LIVE)} title odds now`, "Results", "pct", (T) => T.n.nowCh],
+    ["t_booker", "Roster BOOKER (minutes-weighted)", "Roster", "num", (T) => wavg(T, pget("booker"))],
+    ["t_off", "Roster offense (minutes-weighted)", "Roster", "num", (T) => wavg(T, pget("off"))],
+    ["t_def", "Roster defense (minutes-weighted)", "Roster", "num", (T) => wavg(T, pget("def"))],
+    ["t_waa", "Roster WAA (sum)", "Roster", "num", (T) => tsum(T, pget("waa"))],
+    ["t_waa_off", "Roster WAA offense (sum)", "Roster", "num", (T) => tsum(T, pget("waa_off"))],
+    ["t_waa_def", "Roster WAA defense (sum)", "Roster", "num", (T) => tsum(T, pget("waa_def"))],
+    ["t_grade", "Roster grade (minutes-weighted)", "Roster", "num", (T) => wavg(T, pget("grade"))],
+    ["t_age", "Age (minutes-weighted)", "Roster", "num", (T) => wavg(T, pget("age"))],
+    ["t_height", "Height, in (minutes-weighted)", "Roster", "num", (T) => wavg(T, pget("height"))],
+    ["t_tmq", "Continuity: players with 500+ min", "Roster", "int", (T) => T.roster.filter((c) => wMin(c) >= 500).length],
+    ["t_pay", "Payroll ($M, market AAV)", "Contract", "money", (T) => tsum(T, pget("salary"))],
+    ["t_value", "True value ($M)", "Contract", "money", (T) => tsum(T, pget("value"))],
+    ["t_surplus", "Contract surplus ($M)", "Contract", "money", (T) => tsum(T, pget("surplus"))],
+  ];
+  [["pts", "Points"], ["reb", "Rebounds"], ["ast", "Assists"], ["stl", "Steals"], ["blk", "Blocks"], ["tov", "Turnovers"],
+   ["tpm", "3PM"], ["fg3a", "3PA"], ["fga", "FGA"], ["fta", "FTA"], ["oreb", "Offensive rebounds"], ["dreb", "Defensive rebounds"], ["pf", "Fouls"]]
+    .forEach(([k, l]) => { if (XC.includes(k)) TE.push(["tb_" + k, `${l} per game`, "Team box score", "num", (T) => perGame(T, k)]); });
+  if (XC.includes("fg3a")) TE.push(["tb_fg3_pct", "3P%", "Team box score", "pct", (T) => ratio(T, "tpm", "fg3a")],
+    ["tb_fg3a_rate", "3PA rate (3PA/FGA)", "Team box score", "pct", (T) => ratio(T, "fg3a", "fga")],
+    ["tb_ft_rate", "FT rate (FTA/FGA)", "Team box score", "pct", (T) => ratio(T, "fta", "fga")]);
+  if (XC.includes("fga") && XC.includes("fta")) TE.push(["tb_ts_pct", "True shooting %", "Team box score", "pct", (T) => {
+    const p = perGame(T, "pts"), a = perGame(T, "fga"), f = perGame(T, "fta"); return num(p) && num(a) && num(f) ? p / (2 * (a + 0.44 * f)) : null; }]);
+  Object.entries(skillKeys).forEach(([k, [l, f]]) => TE.push(["tsk_" + k, l, "Team skills (minutes-weighted)", f === "pct" ? "pct" : "num",
+    (T) => wavg(T, (c) => (c.p.skills && c.p.skills[k] && num(c.p.skills[k].val) ? c.p.skills[k].val : null))]));
+  Object.entries(skillKeys).forEach(([k, [l]]) => TE.push(["tpc_" + k, `${l} (percentile)`, "Team skill percentiles", "int",
+    (T) => wavg(T, (c) => (c.p.skills && c.p.skills[k] && num(c.p.skills[k].pct) ? c.p.skills[k].pct : null))]));
+  const TM = Object.fromEntries(TE.map((m) => [m[0], { id: m[0], label: m[1], group: m[2], kind: m[3], get: m[4] }]));
+  function tval(id, team, season, off = 0) {
+    const T = teamSeason(season + off)[team]; if (!T || !TM[id]) return null;
+    if (!(id in T.memo)) { const v = TM[id].get(T); T.memo[id] = num(v) ? v : null; }
+    return T.memo[id];
+  }
+
+  /* ---------- mode adapters */
+  const MODES = {
+    player: { reg: M, list: ME, noun: "players", val: (id, it, o) => val(id, it.pid, it.season, o),
+      items: (seasons) => population(seasons), name: (it) => nameOf(it), team: (it) => teamOf(it), season: (it) => it.season,
+      open: (it) => openP(it.pid), key: (it) => it.pid },
+    team: { reg: TM, list: TE, noun: "teams", val: (id, it, o) => tval(id, it.team, it.season, o),
+      items: (seasons) => seasons.flatMap((s) => Object.values(teamSeason(s))), name: (it) => TNAME(it.team), team: (it) => it.team,
+      season: (it) => it.season, open: (it) => window.openTeam && window.openTeam(it.team), key: (it) => it.team },
+  };
+  const kindOf = (reg, id) => (reg[id] ? reg[id].kind : "num");
+  function showK(kind, v, signed) {
+    if (!num(v)) return "—";
+    if (kind === "pct") return (signed ? sgn : fmt)(100 * v, 1) + "%";
+    if (kind === "int") return signed ? sgn(v, 0) : fmt(v, 0);
+    if (kind === "money") return (v < 0 || signed ? sgn(v, 1) : fmt(v, 1)) + "M";
+    return (signed ? sgn : fmt)(v, Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2);
+  }
+  const tick = (kind) => (v) => (kind === "pct" ? Math.round(100 * v) + "%" : kind === "money" ? "$" + v + "M" : +(+v).toFixed(2));
+  function optionsFor(list, sel) {
+    const groups = Array.from(new Set(list.map((m) => m[2])));
+    return groups.map((g) => `<optgroup label="${esc(g)}">${list.filter((m) => m[2] === g)
+      .map((m) => `<option value="${m[0]}" ${m[0] === sel ? "selected" : ""}>${esc(m[1])}</option>`).join("")}</optgroup>`).join("");
+  }
+
+  /* ---------- state */
   const CHART_PRESETS = [
-    ["pts", "Points vs expected", { x: { m: "xpts", o: 0 }, y: { m: "pts", o: 0 }, c: { m: "age", o: 0 }, base: String(LAST_DONE), ident: true, minMin: 1000 }],
-    ["waa", "WAA vs expected", { x: { m: "xwaa", o: 0 }, y: { m: "waa", o: 0 }, c: { m: "age", o: 0 }, base: String(LAST_DONE), ident: true, minMin: 1000 }],
-    ["minx", "Minutes vs expected", { x: { m: "xmin", o: 0 }, y: { m: "min_act", o: 0 }, c: { m: "age", o: 0 }, base: String(LAST_DONE), ident: true, minMin: 0 }],
-    ["bkx", "BOOKER vs expected", { x: { m: "xbooker", o: 0 }, y: { m: "booker", o: 0 }, c: { m: "age", o: 0 }, base: String(LAST_DONE), ident: true, minMin: 1000 }],
-    ["next", "Last season vs next season (projected)", { x: { m: "booker", o: -1 }, y: { m: "booker", o: 0 }, c: { m: "age", o: 0 }, base: String(PROJ_FROM), ident: true, minMin: 1000 }],
-    ["nextw", "WAA last season vs projected", { x: { m: "waa", o: -1 }, y: { m: "waa", o: 0 }, c: { m: "age", o: 0 }, base: String(PROJ_FROM), ident: true, minMin: 1000 }],
-    ["nextp", "Points last season vs projected", { x: { m: "pts", o: -1 }, y: { m: "xpts", o: 0 }, c: { m: "age", o: 0 }, base: String(PROJ_FROM), ident: true, minMin: 500 }],
-    ["yoy", "BOOKER year over year", { x: { m: "booker", o: -1 }, y: { m: "booker", o: 0 }, c: { m: "age", o: 0 }, base: String(LAST_DONE), ident: true, minMin: 1000 }],
-    ["od", "Offense vs defense", { x: { m: "off", o: 0 }, y: { m: "def", o: 0 }, c: { m: "age", o: 0 }, base: String(LAST_DONE), ident: false, minMin: 1000 }],
-    ["age", "Age curve", { x: { m: "age", o: 0 }, y: { m: "booker", o: 0 }, c: { m: "min", o: 0 }, base: "all", ident: false, minMin: 1000 }],
-    ["luck", "3P luck vs expected change", { x: { m: "mv_luck3", o: 0 }, y: { m: "mv_exp", o: 0 }, c: { m: "age", o: 0 }, base: String(LAST_DONE), ident: false, minMin: 1000 }],
-    ["value", "Value vs salary", { x: { m: "salary", o: 0 }, y: { m: "value", o: 0 }, c: { m: "booker", o: 0 }, base: String(LAST_DONE), ident: true, minMin: 1000 }],
+    ["od", "Offense vs defense", { x: { m: "off", o: 0 }, y: { m: "def", o: 0 }, base: String(LAST_DONE), ident: false, filters: [{ m: "min", o: 0, op: ">=", v: 1000 }] }],
+    ["3pt", "3PA vs 3P% (min 3 3PA/G)", { x: { m: "fg3a", o: 0 }, y: { m: "fg3_pct", o: 0 }, base: String(LAST_DONE), ident: false, filters: [{ m: "fg3a", o: 0, op: ">=", v: 3 }, { m: "g", o: 0, op: ">=", v: 40 }] }],
+    ["pts", "Points vs expected", { x: { m: "xpts", o: 0 }, y: { m: "pts", o: 0 }, base: String(LAST_DONE), ident: true, filters: [{ m: "min", o: 0, op: ">=", v: 1000 }] }],
+    ["bkx", "BOOKER vs expected", { x: { m: "xbooker", o: 0 }, y: { m: "booker", o: 0 }, base: String(LAST_DONE), ident: true, filters: [{ m: "min", o: 0, op: ">=", v: 1000 }] }],
+    ["yoy", "BOOKER year over year", { x: { m: "booker", o: -1 }, y: { m: "booker", o: 0 }, base: String(LAST_DONE), ident: true, filters: [{ m: "min", o: 0, op: ">=", v: 1000 }] }],
+    ["next", "Last season vs projected", { x: { m: "booker", o: -1 }, y: { m: "booker", o: 0 }, base: String(PROJ_FROM), ident: true, filters: [{ m: "min", o: 0, op: ">=", v: 1000 }] }],
+    ["age", "Age curve", { x: { m: "age", o: 0 }, y: { m: "booker", o: 0 }, base: "all", ident: false, filters: [{ m: "min", o: 0, op: ">=", v: 1000 }] }],
+    ["value", "Value vs salary", { x: { m: "salary", o: 0 }, y: { m: "value", o: 0 }, base: String(LAST_DONE), ident: true, filters: [{ m: "min", o: 0, op: ">=", v: 1000 }] }],
   ].filter(([, , p]) => M[p.x.m] && M[p.y.m]);
+  const TEAM_PRESETS = [
+    ["tod", "Roster offense vs defense", { x: { m: "t_off", o: 0 }, y: { m: "t_def", o: 0 }, base: String(LAST_DONE), ident: false }],
+    ["twins", "Projected vs actual wins", { x: { m: "t_prew", o: 0 }, y: { m: "t_wins", o: 0 }, base: String(LAST_DONE), ident: true }],
+    ["t3", "3PA rate vs 3P%", { x: { m: "tb_fg3a_rate", o: 0 }, y: { m: "tb_fg3_pct", o: 0 }, base: String(LAST_DONE), ident: false }],
+    ["tsk", "Rim protection vs perimeter D", { x: { m: "tpc_rim_protect", o: 0 }, y: { m: "tpc_def_perimeter", o: 0 }, base: String(LAST_DONE), ident: false }],
+    ["tage", "Age vs wins", { x: { m: "t_age", o: 0 }, y: { m: "t_wins", o: 0 }, base: "all", ident: false }],
+    ["tpay", "Payroll vs wins", { x: { m: "t_pay", o: 0 }, y: { m: "t_wins", o: 0 }, base: String(LAST_DONE), ident: false }],
+  ].filter(([, , p]) => TM[p.x.m] && TM[p.y.m]);
+  const stt = { x: { m: "t_off", o: 0 }, y: { m: "t_def", o: 0 }, c: null, size: null, cmode: "team", base: String(LAST_DONE),
+                filters: [], hl: [], labels: true, trend: false, ident: false, avg: true };
+  let cmode = "player";
+  const S = () => (cmode === "team" ? stt : st);
+  function normSt() {                     // old hashes / presets: minMin, q, c
+    if (!Array.isArray(st.filters)) st.filters = [];
+    if (st.minMin != null) { st.filters = st.filters.filter((f) => f.m !== "min"); if (st.minMin > 0) st.filters.unshift({ m: "min", o: 0, op: ">=", v: st.minMin }); delete st.minMin; }
+    if (!Array.isArray(st.hl)) st.hl = st.q ? [st.q] : [];
+    delete st.q;
+    if (st.cmode == null) st.cmode = "team";
+    if (st.avg == null) st.avg = true;
+    if (st.size === undefined) st.size = null;
+  }
+  const QUICK = [["min", ">=", 1000, "Min minutes"], ["g", ">=", 40, "Min games"], ["fg3a", ">=", 3, "Min 3PA/G"],
+                 ["fga", ">=", 10, "Min FGA/G"], ["mpg", ">=", 20, "Min MPG"], ["age", "<=", 25, "Max age"]].filter(([m]) => M[m]);
+
   function renderChart() {
-    const teams = Array.from(new Set(PLAYERS.map((p) => p.team).filter((t) => t && t.length === 3))).sort();
-    const sOpts = [["all", "All completed seasons (pooled)"]].concat(SEASONS.slice().reverse().map((s) => [String(s), lab(s) + (s >= PROJ_FROM ? " (projected)" : s === LIVE ? " (live)" : "")]));
-    if (!sOpts.some(([v]) => v === st.base)) sOpts.unshift([st.base, st.base]);
-    const axis = (k, nm) => `<label class="ex-ax">${nm} <span class="ex-pair"><select id="ex-${k}" style="max-width:250px">${k === "c" ? `<option value="">None</option>` : ""}${metricOptions(st[k] ? st[k].m : "")}</select>
-      <select id="ex-${k}o">${offOptions(st[k] ? st[k].o || 0 : 0)}</select></span></label>`;
+    normSt();
+    const A = MODES[cmode], s = S(), list = A.list;
+    if (!A.reg[s.x.m]) s.x = { m: list[0][0], o: 0 };
+    if (!A.reg[s.y.m]) s.y = { m: list[1][0], o: 0 };
+    const sOpts = [["all", "All completed seasons"]].concat(SEASONS.slice().reverse().map((v) => [String(v), lab(v) + (v >= PROJ_FROM ? " (proj.)" : v === LIVE ? " (live)" : "")]));
+    if (!sOpts.some(([v]) => v === s.base)) sOpts.unshift([s.base, s.base]);
+    const presets = cmode === "team" ? TEAM_PRESETS : CHART_PRESETS;
+    const axis = (k, nm, opt) => `<label class="ex-ax"><span>${nm}</span><span class="ex-pair">
+      <select id="ex-${k}">${opt ? `<option value="">${opt}</option>` : ""}${optionsFor(list, s[k] ? s[k].m : "")}</select>
+      <select id="ex-${k}o" class="ex-off" title="which season">${OFFS.map(([o]) => `<option value="${o}" ${o === (s[k] ? s[k].o || 0 : 0) ? "selected" : ""}>${o === 0 ? "same yr" : o > 0 ? "+" + o + " yr" : o + " yr"}</option>`).join("")}</select></span></label>`;
+    const tog = (k, l) => `<button class="ex-tog${s[k] ? " on" : ""}" data-tog="${k}">${l}</button>`;
+    const chip = (txt, attr) => `<span class="ex-chip">${txt}<button ${attr} title="remove">&times;</button></span>`;
+    const fchips = s.filters.map((f, i) => chip(`${esc(shortM(A.reg, f.m))}${f.o ? offLab(f.o) : ""} ${f.op} ${esc(fmtFilterV(A.reg, f))}`, `data-fx="${i}"`)).join("");
+    const names = Array.from(new Set(A.items(seasonsOf(s.base)).map(A.name))).sort();
     $("#ex-body").innerHTML = `
-      <p class="note">Dashed line = y = x</p>
-      <div class="controls"><span class="presets">Presets: ${CHART_PRESETS.map(([k, l]) => `<button class="link-btn" data-pre="${k}">${esc(l)}</button>`).join("")}</span></div>
-      <div class="controls">
-        <label>Season <select id="ex-season">${sOpts.map(([v, l]) => `<option value="${v}" ${v === st.base ? "selected" : ""}>${l}</option>`).join("")}</select></label>
-        <label>Min minutes <select id="ex-min">${[0, 250, 500, 1000, 1500, 2000].map((m) => `<option ${m === st.minMin ? "selected" : ""}>${m}</option>`).join("")}</select></label>
-        <label>Team <select id="ex-team"><option value="">All</option>${teams.map((t) => `<option ${t === st.team ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-        <label>Highlight <input id="ex-q" type="text" value="${esc(st.q)}" placeholder="player name" style="width:130px"></label>
+      <div class="ex-top">
+        <div class="conf-toggle ex-mode"><button data-mode="player" class="${cmode === "player" ? "on" : ""}">Players</button><button data-mode="team" class="${cmode === "team" ? "on" : ""}">Teams</button></div>
+        <label class="ex-pre">Preset <select id="ex-pre"><option value="">choose…</option>${presets.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></label>
+        <label>Season <select id="ex-season">${sOpts.map(([v, l]) => `<option value="${v}" ${v === s.base ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        ${cmode === "player" ? `<label>Team <select id="ex-team"><option value="">All</option>${Object.keys(TCOL()).sort().map((t) => `<option ${t === st.team ? "selected" : ""}>${t}</option>`).join("")}</select></label>` : ""}
       </div>
-      <div class="controls">${axis("x", "X")} ${axis("y", "Y")} ${axis("c", "Color")}</div>
-      <div class="controls">
-        <label><input type="checkbox" id="ex-lab" ${st.labels ? "checked" : ""}> label biggest misses</label>
-        <label><input type="checkbox" id="ex-tr" ${st.trend ? "checked" : ""}> trend line</label>
-        <label><input type="checkbox" id="ex-id" ${st.ident ? "checked" : ""}> y = x line</label>
-        <label title="Only players matching the filters on the Search tab"><input type="checkbox" id="ex-us" ${st.useSearch ? "checked" : ""}> apply Search filters (${sq.filters.length})</label>
-        <button class="link-btn" id="ex-swap">swap axes</button>
+      <div class="ex-axes">${axis("x", "X axis")}${axis("y", "Y axis")}
+        <label class="ex-ax"><span>Color</span><span class="ex-pair ex-cpair"><select id="ex-cm">
+          <option value="team" ${s.cmode === "team" ? "selected" : ""}>Team</option><option value="metric" ${s.cmode === "metric" ? "selected" : ""}>Metric…</option>
+          <option value="none" ${s.cmode === "none" ? "selected" : ""}>None</option></select>
+          ${s.cmode === "metric" ? `<select id="ex-c">${optionsFor(list, s.c ? s.c.m : "")}</select>` : ""}</span></label>
+        <label class="ex-ax"><span>Size</span><select id="ex-size"><option value="">None</option>${optionsFor(list, s.size ? s.size.m : "")}</select></label>
       </div>
-      <div class="panel" style="height:540px;padding:8px"><canvas id="ex-canvas"></canvas></div>
-      <p class="note" id="ex-stats"></p>
+      <div class="ex-filters"><span class="ex-flab">Filters</span>${fchips || `<span class="muted">none</span>`}
+        <span class="ex-add"><select id="ex-fm">${optionsFor(list, cmode === "team" ? "t_wins" : "fg3a")}</select><select id="ex-fop">${OPS.map((o) => `<option>${o}</option>`).join("")}</select><input id="ex-fv" type="number" step="any" placeholder="value"><button class="btn ex-addb" id="ex-fadd">Add</button></span>
+        ${cmode === "player" ? `<span class="ex-quick">${QUICK.map(([m, op, v, l]) => `<button class="link-btn" data-q="${m}|${op}|${v}">+ ${l}</button>`).join("")}
+          <label title="Only rows matching the Search tab"><input type="checkbox" id="ex-us" ${st.useSearch ? "checked" : ""}> Search filters (${sq.filters.length})</label></span>` : ""}
+      </div>
+      <div class="ex-filters"><span class="ex-flab">Highlight</span>${s.hl.map((h, i) => chip(esc(h), `data-hx="${i}"`)).join("")}
+        <input id="ex-hl" list="ex-hl-list" placeholder="${cmode === "team" ? "team" : "player"} name…" autocomplete="off"><datalist id="ex-hl-list">${names.map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
+        <span class="ex-togs">${tog("avg", "Averages")}${tog("trend", "Trend")}${tog("ident", "y = x")}${tog("labels", "Labels")}<button class="ex-tog" id="ex-swap">Swap</button></span>
+      </div>
+      <figure class="ex-fig">
+        <figcaption><h3 class="ex-title" id="ex-title"></h3><div class="ex-sub" id="ex-sub"></div><div class="ex-legend" id="ex-legend"></div></figcaption>
+        <div class="ex-canvas"><canvas id="ex-canvas"></canvas></div>
+        <div class="ex-src"><span id="ex-stats"></span><span>Source: BOOKER</span></div>
+      </figure>
+      <p class="note" id="ex-xv"></p>
       <div class="panel-row"><div><h3 class="sub-head" id="ex-h-up"></h3><div class="table-scroll"><table class="grid" id="ex-up"><thead></thead><tbody></tbody></table></div></div>
         <div><h3 class="sub-head" id="ex-h-dn"></h3><div class="table-scroll"><table class="grid" id="ex-dn"><thead></thead><tbody></tbody></table></div></div></div>`;
     const re = () => { renderChart(); saveHash(); };
-    $("#ex-season").onchange = (e) => { st.base = e.target.value; re(); };
-    $("#ex-min").onchange = (e) => { st.minMin = +e.target.value; re(); };
-    $("#ex-team").onchange = (e) => { st.team = e.target.value; re(); };
-    $("#ex-q").onchange = (e) => { st.q = e.target.value.trim(); re(); };
-    ["x", "y", "c"].forEach((k) => {
-      $(`#ex-${k}`).onchange = (e) => { st[k] = e.target.value ? { m: e.target.value, o: st[k] ? st[k].o || 0 : 0 } : null;
-        if (k !== "c") st.ident = sameUnit(st.x.m, st.y.m); re(); };
-      $(`#ex-${k}o`).onchange = (e) => { if (st[k]) st[k].o = +e.target.value; re(); };
-    });
-    $("#ex-lab").onchange = (e) => { st.labels = e.target.checked; re(); };
-    $("#ex-tr").onchange = (e) => { st.trend = e.target.checked; re(); };
-    $("#ex-id").onchange = (e) => { st.ident = e.target.checked; re(); };
-    $("#ex-us").onchange = (e) => { st.useSearch = e.target.checked; re(); };
-    $("#ex-swap").onclick = () => { [st.x, st.y] = [st.y, st.x]; re(); };
-    $$("[data-pre]").forEach((b) => (b.onclick = () => {
-      const P = CHART_PRESETS.find((p) => p[0] === b.dataset.pre)[2];
-      Object.assign(st, JSON.parse(JSON.stringify(P)), { team: "", useSearch: false });
-      if (b.dataset.pre === "luck" && D.movers && D.movers.rows.length) st.base = String(D.movers.rows[0].season);
+    $$("[data-mode]").forEach((b) => (b.onclick = () => { cmode = b.dataset.mode; re(); }));
+    $("#ex-pre").onchange = (e) => {
+      const P = presets.find((p) => p[0] === e.target.value); if (!P) return;
+      Object.assign(s, JSON.parse(JSON.stringify(P[2])), { hl: [], size: null });
+      if (cmode === "player") st.useSearch = false;
       re();
-    }));
+    };
+    $("#ex-season").onchange = (e) => { s.base = e.target.value; re(); };
+    if ($("#ex-team")) $("#ex-team").onchange = (e) => { st.team = e.target.value; re(); };
+    ["x", "y"].forEach((k) => {
+      $(`#ex-${k}`).onchange = (e) => { s[k] = { m: e.target.value, o: s[k].o || 0 }; s.ident = cmode === "player" && sameUnit(s.x.m, s.y.m); re(); };
+      $(`#ex-${k}o`).onchange = (e) => { s[k].o = +e.target.value; re(); };
+    });
+    $("#ex-cm").onchange = (e) => { s.cmode = e.target.value; if (s.cmode === "metric" && !s.c) s.c = { m: cmode === "team" ? "t_wins" : "age", o: 0 }; re(); };
+    if ($("#ex-c")) $("#ex-c").onchange = (e) => { s.c = { m: e.target.value, o: 0 }; re(); };
+    $("#ex-size").onchange = (e) => { s.size = e.target.value ? { m: e.target.value, o: 0 } : null; re(); };
+    $$("[data-fx]").forEach((b) => (b.onclick = () => { s.filters.splice(+b.dataset.fx, 1); re(); }));
+    $$("[data-hx]").forEach((b) => (b.onclick = () => { s.hl.splice(+b.dataset.hx, 1); re(); }));
+    $("#ex-fadd").onclick = () => { const v = parseFloat($("#ex-fv").value); if (!isFinite(v)) { $("#ex-fv").focus(); return; }
+      s.filters.push({ m: $("#ex-fm").value, o: 0, op: $("#ex-fop").value, v }); re(); };
+    $("#ex-fv").onkeydown = (e) => { if (e.key === "Enter") $("#ex-fadd").click(); };
+    $$("[data-q]").forEach((b) => (b.onclick = () => { const [m, op, v] = b.dataset.q.split("|");
+      s.filters = s.filters.filter((f) => !(f.m === m && f.op === op)); s.filters.push({ m, o: 0, op, v: +v }); re(); }));
+    if ($("#ex-us")) $("#ex-us").onchange = (e) => { st.useSearch = e.target.checked; re(); };
+    const addHl = () => { const v = $("#ex-hl").value.trim(); if (v && !s.hl.includes(v)) { s.hl.push(v); re(); } };
+    $("#ex-hl").onchange = addHl;
+    $("#ex-hl").onkeydown = (e) => { if (e.key === "Enter") addHl(); };
+    $$("[data-tog]").forEach((b) => (b.onclick = () => { s[b.dataset.tog] = !s[b.dataset.tog]; re(); }));
+    $("#ex-swap").onclick = () => { [s.x, s.y] = [s.y, s.x]; re(); };
     draw();
   }
+  const shortM = (reg, id) => { const m = reg[id]; if (!m) return id; return (reg === M && SHORT[id]) || m.label.replace(/ \(minutes-weighted\)| per game/g, (x) => (x === " per game" ? "/G" : "")); };
+  const fmtFilterV = (reg, f) => { const k = kindOf(reg, f.m); return k === "pct" && Math.abs(f.v) <= 1 ? Math.round(f.v * 1000) / 10 + "%" : k === "pct" ? f.v + "%" : String(f.v); };
+  function passIn(A, f, it) {
+    const v = A.val(f.m, it, f.o || 0); if (!num(v)) return false;
+    const t = kindOf(A.reg, f.m) === "pct" && Math.abs(f.v) > 1 ? f.v / 100 : f.v;
+    return f.op === ">=" ? v >= t : f.op === "<=" ? v <= t : f.op === ">" ? v > t : f.op === "<" ? v < t : f.op === "=" ? Math.abs(v - t) < 1e-9 : Math.abs(v - t) >= 1e-9;
+  }
+  // Savant-style diverging ramp on the colour metric's percentile: blue (low) - grey - red (high)
+  function ramp(p, a) {
+    const lo = [50, 110, 180], mid = [205, 205, 205], hi = [200, 40, 40];
+    const t = Math.max(0, Math.min(1, p)), q = t < 0.5 ? t / 0.5 : (t - 0.5) / 0.5, A = t < 0.5 ? lo : mid, B = t < 0.5 ? mid : hi;
+    return `rgba(${A.map((x, i) => Math.round(x + (B[i] - x) * q)).join(",")},${a})`;
+  }
+  const hexA = (h, a) => { h = (h || "#888888").slice(1); return `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},${a})`; };
+  const _logo = {};
+  function logoImg(t, px) {
+    const k = t + px; if (_logo[k]) return _logo[k];
+    const im = new Image(px, px); im.onload = () => chart && chart.draw(); im.src = `assets/logos/${t}.svg`; return (_logo[k] = im);
+  }
   function draw() {
-    const seasons = seasonsOf(st.base);
-    const multi = seasons.length > 1;
-    const q = st.q.toLowerCase();
-    const minOf = (c) => { const v = c.p.min != null ? c.p.min : c.x.min; return num(v) ? v : 0; };
-    const rows = population(seasons)
-      .filter((c) => minOf(c) >= st.minMin && (!st.team || teamOf(c) === st.team) && (!st.useSearch || sq.filters.every((f) => pass(f, c))))
-      .map((c) => ({ c, x: val(st.x.m, c.pid, c.season, st.x.o), y: val(st.y.m, c.pid, c.season, st.y.o), k: st.c ? val(st.c.m, c.pid, c.season, st.c.o) : null }))
+    const A = MODES[cmode], s = S(), reg = A.reg;
+    const seasons = seasonsOf(s.base), multi = seasons.length > 1;
+    const hl = s.hl.map((h) => h.toLowerCase());
+    const rows = A.items(seasons)
+      .filter((it) => s.filters.every((f) => passIn(A, f, it)) && (cmode !== "player" || ((!st.team || teamOf(it) === st.team) && (!st.useSearch || sq.filters.every((f) => pass(f, it))))))
+      .map((it) => ({ it, x: A.val(s.x.m, it, s.x.o), y: A.val(s.y.m, it, s.y.o),
+                      k: s.cmode === "metric" && s.c ? A.val(s.c.m, it, s.c.o || 0) : null, z: s.size ? A.val(s.size.m, it, 0) : null }))
       .filter((r) => num(r.x) && num(r.y));
     const n = rows.length;
-    const cv = rows.map((r) => r.k).filter(num), cl = Math.min(...cv), ch = Math.max(...cv);
-    const col = (v) => { if (!num(v)) return "rgba(111,106,92,.55)"; const t = ch > cl ? (v - cl) / (ch - cl) : 0.5;
-      const a = [59, 110, 168], b = [181, 70, 60]; return `rgba(${a.map((x, i) => Math.round(x + (b[i] - x) * t)).join(",")},.72)`; };
-    const mx = rows.reduce((s, r) => s + r.x, 0) / Math.max(n, 1), my = rows.reduce((s, r) => s + r.y, 0) / Math.max(n, 1);
-    const sxy = rows.reduce((s, r) => s + (r.x - mx) * (r.y - my), 0), sxx = rows.reduce((s, r) => s + (r.x - mx) ** 2, 0), syy = rows.reduce((s, r) => s + (r.y - my) ** 2, 0);
-    const slope = sxx > 0 ? sxy / sxx : 0, r = sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0;
-    // residual: vs y = x when that line is on (actual minus expected), else vs the trend line
-    const res = rows.map((rw) => (st.ident ? rw.y - rw.x : rw.y - (my + slope * (rw.x - mx))));
-    const ord = rows.map((_, i) => i).sort((a, b) => Math.abs(res[b]) - Math.abs(res[a]));
-    const lbl = new Set(st.labels ? ord.slice(0, multi ? 12 : 10) : []);
-    if (st.labels) ["x", "y"].forEach((k) => { const s = rows.map((_, i) => i).sort((a, b) => rows[b][k] - rows[a][k]); s.slice(0, 2).forEach((i) => lbl.add(i)); });
-    const hit = (rw) => q && nameOf(rw.c).toLowerCase().includes(q);
-    rows.forEach((rw, i) => { if (hit(rw)) lbl.add(i); });
-    const xs = rows.map((rw) => rw.x), ys = rows.map((rw) => rw.y);
-    const lo = Math.min(...xs), hi = Math.max(...xs);
-    const ds = [{ type: "scatter", data: rows.map((rw) => ({ x: rw.x, y: rw.y })), pointRadius: rows.map((rw) => (hit(rw) ? 7 : n > 1500 ? 2.5 : 4)),
-                  pointBackgroundColor: rows.map((rw) => (hit(rw) ? "#141310" : col(rw.k))), pointBorderWidth: 0 }];
-    if (st.trend && n > 2) ds.push({ type: "line", data: [{ x: lo, y: my + slope * (lo - mx) }, { x: hi, y: my + slope * (hi - mx) }],
-                                      borderColor: "rgba(31,92,67,.75)", pointRadius: 0, borderWidth: 1.5 });
-    if (st.ident && n > 0) { const a = Math.min(lo, ...ys), b = Math.max(hi, ...ys);
-      ds.push({ type: "line", data: [{ x: a, y: a }, { x: b, y: b }], borderColor: "rgba(20,19,16,.45)", borderDash: [5, 4], pointRadius: 0, borderWidth: 1.2 }); }
-    const nm = (rw) => nameOf(rw.c) + (multi ? ` ${String(rw.c.season).slice(2)}` : "");
-    const labelPlugin = { id: "exlabels", afterDatasetsDraw(c) {
-      const g = c.ctx, meta = c.getDatasetMeta(0); g.save(); g.font = "11px Arial, Helvetica, sans-serif"; g.fillStyle = "#141310";
-      lbl.forEach((i) => { const pt = meta.data[i]; if (pt) g.fillText(nm(rows[i]), pt.x + 6, pt.y - 5); }); g.restore(); } };
+    const kx = kindOf(reg, s.x.m), ky = kindOf(reg, s.y.m);
+    const XL = (reg[s.x.m] ? reg[s.x.m].label : s.x.m) + offLab(s.x.o), YL = (reg[s.y.m] ? reg[s.y.m].label : s.y.m) + offLab(s.y.o);
+    const nm = (r) => A.name(r.it) + (multi ? ` '${String(A.season(r.it)).slice(2)}` : "");
+    const isHl = (r) => hl.length && hl.some((h) => A.name(r.it).toLowerCase().includes(h));
+    // stats
+    const mx = rows.reduce((a, r) => a + r.x, 0) / Math.max(n, 1), my = rows.reduce((a, r) => a + r.y, 0) / Math.max(n, 1);
+    const sxy = rows.reduce((a, r) => a + (r.x - mx) * (r.y - my), 0), sxx = rows.reduce((a, r) => a + (r.x - mx) ** 2, 0), syy = rows.reduce((a, r) => a + (r.y - my) ** 2, 0);
+    const slope = sxx > 0 ? sxy / sxx : 0, rr = sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0;
+    const res = rows.map((r) => (s.ident ? r.y - r.x : r.y - (my + slope * (r.x - mx))));
+    // colour + size
+    const ks = rows.map((r) => r.k).filter(num).sort((a, b) => a - b);
+    const pctOf = (v) => { if (!num(v) || !ks.length) return 0.5; let lo = 0, hi = ks.length; while (lo < hi) { const m = (lo + hi) >> 1; if (ks[m] < v) lo = m + 1; else hi = m; } return lo / Math.max(1, ks.length - 1); };
+    const zs = rows.map((r) => r.z).filter(num), zl = Math.min(...zs), zh = Math.max(...zs);
+    const base = cmode === "team" ? 0 : n > 1500 ? 2.5 : n > 600 ? 3.5 : 4.5;
+    const rad = (r) => (s.size && num(r.z) && zh > zl ? 3 + 9 * Math.sqrt((r.z - zl) / (zh - zl)) : base);
+    const fade = (r) => (hl.length && !isHl(r) ? 0.15 : 0.8);
+    const fill = (r) => s.cmode === "metric" ? ramp(pctOf(r.k), fade(r)) : s.cmode === "team" ? hexA(TCOL()[A.team(r.it)], fade(r)) : `rgba(120,120,120,${fade(r)})`;
+    const useLogos = cmode === "team" && s.cmode === "team";
+    const order = rows.map((_, i) => i).sort((a, b) => (isHl(rows[a]) ? 1 : 0) - (isHl(rows[b]) ? 1 : 0));    // highlighted drawn last
+    const R = order.map((i) => rows[i]), RES = order.map((i) => res[i]);
+    const ds = [{ type: "scatter", data: R.map((r) => ({ x: r.x, y: r.y })),
+      pointStyle: useLogos ? R.map((r) => logoImg(A.team(r.it), isHl(r) || !hl.length ? 28 : 18)) : "circle",
+      pointRadius: R.map((r) => (useLogos ? 14 : isHl(r) ? Math.max(6, rad(r)) : rad(r))),
+      pointHoverRadius: R.map((r) => (useLogos ? 16 : rad(r) + 2)),
+      pointBackgroundColor: R.map(fill), pointBorderColor: R.map((r) => (isHl(r) ? "#222" : "rgba(255,255,255,.9)")), pointBorderWidth: R.map((r) => (isHl(r) ? 1.5 : 0.6)) }];
+    const lo = Math.min(...rows.map((r) => r.x)), hi = Math.max(...rows.map((r) => r.x));
+    if (s.trend && n > 2) ds.push({ type: "line", data: [{ x: lo, y: my + slope * (lo - mx) }, { x: hi, y: my + slope * (hi - mx) }], borderColor: "rgba(237,113,58,.9)", pointRadius: 0, borderWidth: 2 });
+    if (s.ident && n) { const a = Math.min(lo, ...rows.map((r) => r.y)), b = Math.max(hi, ...rows.map((r) => r.y));
+      ds.push({ type: "line", data: [{ x: a, y: a }, { x: b, y: b }], borderColor: "rgba(34,34,34,.55)", borderDash: [5, 4], pointRadius: 0, borderWidth: 1.2 }); }
+    // labels: highlighted + biggest misses + extremes, greedy collision-avoided
+    const lbl = new Set();
+    R.forEach((r, i) => { if (isHl(r)) lbl.add(i); });
+    if (s.labels && !hl.length) {
+      const k = cmode === "team" && !multi ? 0 : multi ? 10 : 8;
+      R.map((_, i) => i).sort((a, b) => Math.abs(RES[b]) - Math.abs(RES[a])).slice(0, k).forEach((i) => lbl.add(i));
+      ["x", "y"].forEach((key) => { const o = R.map((_, i) => i).sort((a, b) => R[b][key] - R[a][key]); [o[0], o[o.length - 1]].forEach((i) => i != null && lbl.add(i)); });
+      if (cmode === "team" && !multi && !useLogos) R.forEach((_, i) => lbl.add(i));
+      if (useLogos) lbl.clear();                     // the logos are the labels
+    }
+    const guides = { id: "exguides", beforeDatasetsDraw(c) {
+      if (!s.avg || !n) return;
+      const g = c.ctx, a = c.chartArea, X = c.scales.x.getPixelForValue(mx), Y = c.scales.y.getPixelForValue(my);
+      g.save(); g.strokeStyle = "rgba(0,0,0,.35)"; g.setLineDash([3, 3]); g.lineWidth = 1;
+      if (X >= a.left && X <= a.right) { g.beginPath(); g.moveTo(X, a.top); g.lineTo(X, a.bottom); g.stroke(); }
+      if (Y >= a.top && Y <= a.bottom) { g.beginPath(); g.moveTo(a.left, Y); g.lineTo(a.right, Y); g.stroke(); }
+      g.setLineDash([]); g.fillStyle = "#888"; g.font = "10px " + Chart.defaults.font.family;
+      g.fillText("avg " + showK(kx, mx), X + 4, a.bottom - 5); g.textAlign = "right"; g.fillText("avg " + showK(ky, my), a.right - 3, Y - 4); g.restore();
+    } };
+    const labels = { id: "exlabels", afterDatasetsDraw(c) {
+      const g = c.ctx, meta = c.getDatasetMeta(0), placed = [];
+      g.save(); g.font = "600 11px " + Chart.defaults.font.family; g.textBaseline = "middle";
+      const hit = (b) => placed.some((p) => b.x < p.x + p.w && b.x + b.w > p.x && b.y < p.y + p.h && b.y + b.h > p.y);
+      [...lbl].sort((a, b) => (isHl(R[b]) ? 1 : 0) - (isHl(R[a]) ? 1 : 0)).forEach((i) => {
+        const pt = meta.data[i]; if (!pt) return;
+        const t = nm(R[i]), w = g.measureText(t).width + 4, h = 13, off = (useLogos ? 16 : rad(R[i])) + 3;
+        const cand = [[pt.x + off, pt.y - h / 2], [pt.x - off - w, pt.y - h / 2], [pt.x - w / 2, pt.y - off - h], [pt.x - w / 2, pt.y + off]];
+        const spot = cand.map(([x, y]) => ({ x, y, w, h })).find((b) => !hit(b) && b.x > c.chartArea.left - 2 && b.x + b.w < c.chartArea.right + 30);
+        if (!spot && !isHl(R[i])) return;
+        const b = spot || { x: cand[0][0], y: cand[0][1], w, h }; placed.push(b);
+        g.fillStyle = "rgba(255,255,255,.85)"; g.fillRect(b.x, b.y, b.w, b.h);
+        g.fillStyle = isHl(R[i]) ? "#000" : "#333"; g.fillText(t, b.x + 2, b.y + h / 2);
+      });
+      g.restore();
+    } };
     if (chart) chart.destroy();
-    const XL = mlabel(st.x.m, st.x.o), YL = mlabel(st.y.m, st.y.o), CL = st.c ? mlabel(st.c.m, st.c.o) : "";
+    const CL = s.cmode === "metric" && s.c && reg[s.c.m] ? reg[s.c.m].label : "";
     chart = new Chart($("#ex-canvas"), {
-      data: { datasets: ds }, plugins: [labelPlugin],
-      options: { maintainAspectRatio: false, animation: false,
-        plugins: { legend: { display: false }, tooltip: { filter: (it) => it.datasetIndex === 0, callbacks: { label: (it) => {
-          const rw = rows[it.dataIndex];
-          return `${nm(rw)} (${teamOf(rw.c)}): ${XL} ${show(st.x.m, rw.x)}, ${YL} ${show(st.y.m, rw.y)}${st.c ? `, ${CL} ${show(st.c.m, rw.k)}` : ""}`; } } } },
-        scales: { x: { title: { display: true, text: XL + (M[st.x.m] && M[st.x.m].kind === "pct" ? " (0-1)" : "") } },
-                  y: { title: { display: true, text: YL + (M[st.y.m] && M[st.y.m].kind === "pct" ? " (0-1)" : "") } } },
-        onClick: (e, els) => { const el = els.find((x) => x.datasetIndex === 0); if (el) openP(rows[el.index].c.pid); } } });
-    const mae = n ? rows.reduce((s, rw) => s + Math.abs(rw.y - rw.x), 0) / n : null, bias = n ? my - mx : null;
-    $("#ex-stats").innerHTML = n ? `${n.toLocaleString()} player-season${n === 1 ? "" : "s"}${multi ? ` across ${lab(seasons[0])} to ${lab(seasons[seasons.length - 1])}` : ` in ${lab(seasons[0])}`}.
-      Correlation r = <b>${fmt(r, 3)}</b> (r&sup2; ${fmt(r * r, 2)}); trend slope ${fmt(slope, 3)}.
-      ${st.ident ? `Mean absolute gap |y - x| <b>${show(st.y.m, mae)}</b>; average y - x ${show(st.y.m, bias, true)}.` : ""}
-      ${PROJ_FROM <= Math.max(...seasons) ? ` Seasons from ${lab(PROJ_FROM)} are projections.` : ""}`
-      + xvNote() : `No players have both values.`;
-    const tbl = (sel, list) => {
-      $(`${sel} thead`).innerHTML = `<tr><th class="col-text">Player</th>${multi ? "<th>Season</th>" : ""}<th>X</th><th>Y</th><th>${st.ident ? "Y - X" : "vs trend"}</th></tr>`;
-      $(`${sel} tbody`).innerHTML = list.map((i) => { const rw = rows[i];
-        return `<tr class="clickable" data-pid="${rw.c.pid}"><td class="col-text"><b>${esc(nameOf(rw.c))}</b> <small class="muted">${teamOf(rw.c)}</small></td>${multi ? `<td>${lab(rw.c.season)}</td>` : ""}
-          <td>${show(st.x.m, rw.x)}</td><td>${show(st.y.m, rw.y)}</td><td class="${res[i] > 0 ? "pos" : "neg"}">${show(st.y.m, res[i], true)}</td></tr>`; }).join("");
-      $$(`${sel} tbody tr`).forEach((tr) => (tr.onclick = () => openP(tr.dataset.pid)));
+      data: { datasets: ds }, plugins: [guides, labels],
+      options: { maintainAspectRatio: false, animation: false, layout: { padding: { right: 24, top: 6 } },
+        plugins: { legend: { display: false },
+          tooltip: { filter: (t) => t.datasetIndex === 0, backgroundColor: "#fff", titleColor: "#222", bodyColor: "#444", borderColor: "#bbb", borderWidth: 1,
+            titleFont: { weight: "700" }, padding: 10, displayColors: false, callbacks: {
+              title: (t) => { const r = R[t[0].dataIndex]; return `${A.name(r.it)}${cmode === "player" ? ` · ${A.team(r.it)}` : ""} · ${lab(A.season(r.it))}`; },
+              label: (t) => { const r = R[t.dataIndex]; const out = [`${XL}: ${showK(kx, r.x)}`, `${YL}: ${showK(ky, r.y)}`];
+                if (CL) out.push(`${CL}: ${showK(kindOf(reg, s.c.m), r.k)}`); if (s.size) out.push(`${reg[s.size.m].label}: ${showK(kindOf(reg, s.size.m), r.z)}`); return out; } } } },
+        scales: { x: { title: { display: true, text: XL, font: { weight: "600" } }, ticks: { callback: tick(kx) }, grid: { color: "#ececec" } },
+                  y: { title: { display: true, text: YL, font: { weight: "600" } }, ticks: { callback: tick(ky) }, grid: { color: "#ececec" } } },
+        onClick: (e, els) => { const el = els.find((x) => x.datasetIndex === 0); if (el) A.open(R[el.index].it); } } });
+    // headline, dek, legend, stats
+    $("#ex-title").textContent = `${YL} vs. ${XL}`;
+    const fl = s.filters.map((f) => `${shortM(reg, f.m)} ${f.op} ${fmtFilterV(reg, f)}`);
+    $("#ex-sub").textContent = [multi ? `${lab(seasons[0])} to ${lab(seasons[seasons.length - 1])}` : lab(seasons[0]), `${n.toLocaleString()} ${A.noun}`].concat(fl).join(" · ");
+    $("#ex-legend").innerHTML = s.cmode === "metric" && ks.length ? `<span>${esc(CL)}</span><span class="ex-ramp"><i>${showK(kindOf(reg, s.c.m), ks[0])}</i><b></b><i>${showK(kindOf(reg, s.c.m), ks[ks.length - 1])}</i></span>` : "";
+    $("#ex-stats").textContent = n ? `r = ${fmt(rr, 2)}${s.ident ? ` · mean |y − x| ${showK(ky, rows.reduce((a, r) => a + Math.abs(r.y - r.x), 0) / n)}` : ""}` : "No rows match.";
+    $("#ex-xv").innerHTML = cmode === "player" ? xvNote() : "";
+    const tbl = (sel, idx) => {
+      $(`${sel} thead`).innerHTML = `<tr><th class="col-text">${cmode === "team" ? "Team" : "Player"}</th>${multi ? "<th>Season</th>" : ""}<th>X</th><th>Y</th><th>${s.ident ? "Y − X" : "vs trend"}</th></tr>`;
+      $(`${sel} tbody`).innerHTML = idx.map((i) => { const r = R[i];
+        return `<tr class="clickable" data-i="${i}"><td class="col-text"><b>${esc(A.name(r.it))}</b>${cmode === "player" ? ` <small class="muted">${A.team(r.it)}</small>` : ""}</td>${multi ? `<td>${lab(A.season(r.it))}</td>` : ""}
+          <td>${showK(kx, r.x)}</td><td>${showK(ky, r.y)}</td><td class="${RES[i] > 0 ? "pos" : "neg"}">${showK(ky, RES[i], true)}</td></tr>`; }).join("");
+      $$(`${sel} tbody tr`).forEach((tr) => (tr.onclick = () => A.open(R[+tr.dataset.i].it)));
     };
-    const byRes = rows.map((_, i) => i).sort((a, b) => res[b] - res[a]);
-    $("#ex-h-up").textContent = st.ident ? "Most above the line (Y beat X)" : "Most above the trend";
-    $("#ex-h-dn").textContent = st.ident ? "Most below the line (Y fell short of X)" : "Most below the trend";
-    tbl("#ex-up", byRes.slice(0, 20)); tbl("#ex-dn", byRes.slice(-20).reverse());
+    const byRes = R.map((_, i) => i).sort((a, b) => RES[b] - RES[a]), k = cmode === "team" ? 5 : 10;
+    $("#ex-h-up").textContent = s.ident ? "Above the line" : "Above the trend";
+    $("#ex-h-dn").textContent = s.ident ? "Below the line" : "Below the trend";
+    tbl("#ex-up", byRes.slice(0, k)); tbl("#ex-dn", byRes.slice(-k).reverse());
   }
 
   // walk-forward backtest of the expected metric on the chart (vs "same as last season")

@@ -957,6 +957,17 @@ def build_props():
                                      for s, r in val["stats"].items()}, "early": val.get("early")}}
 
 
+def _volume_cols(a, gp):
+    """Per-game attempts + attempt-based rates from season totals (index preserved)."""
+    out = pd.DataFrame(index=a.index)
+    for k in ("fga", "fg3a", "fta", "oreb", "dreb", "pf"):
+        out[k] = a[k] / gp
+    out["ft_pct"] = (a.ftm / a.fta).where(a.fta > 0)
+    out["fg3a_rate"] = (a.fg3a / a.fga).where(a.fga > 0)
+    out["ft_rate"] = (a.fta / a.fga).where(a.fga > 0)
+    return out
+
+
 def build_expected():
     """Actual vs expected (walk-forward preseason projection) per player-season, 2019-2027
     (forecast/expected.py). Columnar: rows follow `cols`; e_* = expected; src: P = BOOKER-PROJ,
@@ -966,6 +977,17 @@ def build_expected():
         return None
     d = pd.read_csv(p)
     val = json.load(open(v)) if v.exists() else {}
+    # shot-volume / attempt columns (Explore filters such as "3PA per game >= 5"), from the
+    # game-level box archive for completed seasons; the live season adds them below
+    VOL = ["fga", "fg3a", "fta", "oreb", "dreb", "pf", "ft_pct", "fg3a_rate", "ft_rate"]
+    bp = CACHE / "box_games.parquet"
+    if bp.exists():
+        b = pd.read_parquet(bp, columns=["season", "GAME_ID", "PLAYER_ID", "fga", "fg3a", "fta", "ftm", "oreb", "dreb", "pf"])
+        a = b.groupby(["season", "PLAYER_ID"]).agg(gp=("GAME_ID", "nunique"), fga=("fga", "sum"), fg3a=("fg3a", "sum"),
+                                                    fta=("fta", "sum"), ftm=("ftm", "sum"), oreb=("oreb", "sum"),
+                                                    dreb=("dreb", "sum"), pf=("pf", "sum"))
+        a = _volume_cols(a, a.gp).reset_index()
+        d = d.drop(columns=[c for c in VOL if c in d.columns]).merge(a[["season", "PLAYER_ID"] + VOL], on=["season", "PLAYER_ID"], how="left")
     # live season: refresh ACTUALS from today's ESPN box (the daily CI run updates it; the
     # expected columns are preseason and never change)
     lp = CACHE / "espn_box_2027.csv"
@@ -976,12 +998,16 @@ def build_expected():
             g = e.groupby("PLAYER_ID").agg(player=("NAME", "last"), team=("TEAM", "last"), g=("GAME_ID", "nunique"),
                                            min=("min", "sum"), pts=("pts", "sum"), reb=("reb", "sum"), ast=("ast", "sum"),
                                            stl=("stl", "sum"), blk=("blk", "sum"), tpm=("tpm", "sum"), tpa=("tpa", "sum"),
-                                           tov=("tov", "sum"), fga=("fga", "sum"), fta=("fta", "sum"))
+                                           tov=("tov", "sum"), fga=("fga", "sum"), fta=("fta", "sum"), ftm=("ftm", "sum"),
+                                           oreb=("oreb", "sum"), dreb=("dreb", "sum"), pf=("pf", "sum"))
             act = pd.DataFrame({"g": g.g, "min": g["min"], "mpg": g["min"] / g.g}, index=g.index)
             for k in ("pts", "reb", "ast", "stl", "blk", "tpm", "tov"):
                 act[k] = g[k] / g.g
             act["ts_pct"] = (g.pts / (2 * (g.fga + 0.44 * g.fta))).where(g.fga + g.fta > 0)
             act["fg3_pct"] = (g.tpm / g.tpa).where(g.tpa > 0)
+            vol = _volume_cols(g.rename(columns={"tpa": "fg3a"}), g.g)
+            for c in VOL:
+                act[c] = vol[c]
             cur = d.season == 2027
             d.loc[cur, list(act.columns)] = np.nan
             known = set(d.loc[cur, "PLAYER_ID"].astype(int))
@@ -991,11 +1017,15 @@ def build_expected():
             if len(new):
                 add = act.loc[new.index].assign(PLAYER_ID=new.index, season=2027, player=new.player, team=new.team)
                 d = pd.concat([d, add.reset_index(drop=True)], ignore_index=True)
+    for c in VOL:
+        if c not in d.columns:
+            d[c] = np.nan
     dec = {"g": 0, "min": 0, "e_g": 0, "e_min": 0, "mpg": 1, "e_mpg": 1, "ts_pct": 3, "fg3_pct": 3,
+           "ft_pct": 3, "fg3a_rate": 3, "ft_rate": 3,
            "e_ts_pct": 3, "booker": 2, "waa": 2, "e_booker": 2, "e_waa": 2}
     num = ["g", "mpg", "min", "pts", "reb", "ast", "stl", "blk", "tpm", "tov", "ts_pct", "fg3_pct", "booker", "waa",
            "e_g", "e_mpg", "e_min", "e_pts", "e_reb", "e_ast", "e_stl", "e_blk", "e_tpm", "e_tov", "e_ts_pct",
-           "e_booker", "e_waa"]
+           "e_booker", "e_waa"] + VOL
 
     def f(x, n):
         if pd.isna(x):

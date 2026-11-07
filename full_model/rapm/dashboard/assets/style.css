@@ -747,3 +747,49 @@ table.grid.ts-roster tbody td,table.grid.ts-roster thead th{padding-left:7px; pa
 .team-tag img{width:16px; height:16px; object-fit:contain; flex:0 0 16px}
 .team-tag.team-name{font-family:var(--sans); font-size:13px; letter-spacing:0; font-weight:400}
 .team-tag{vertical-align:middle}
+
+/* ===== Explore chart builder (Savant controls, 538 figure) ===== */
+#view-explore .ex-top{display:flex; flex-wrap:wrap; align-items:flex-end; gap:14px; margin:4px 0 14px}
+#view-explore .ex-top .ex-mode{margin:0}
+#view-explore .ex-top label,#view-explore .ex-ax > span:first-child,#view-explore .ex-flab{font-size:10.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.06em}
+#view-explore .ex-top label{display:flex; flex-direction:column; gap:4px}
+#view-explore .ex-axes{display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; padding:12px 0; border-top:2px solid var(--ink); border-bottom:1px solid var(--rule)}
+#view-explore .ex-ax{display:flex; flex-direction:column; gap:4px; min-width:0}
+#view-explore .ex-ax select{width:100%; max-width:none}
+#view-explore .ex-pair{display:flex; gap:4px; min-width:0}
+#view-explore .ex-pair select:first-child{flex:1; min-width:0}
+#view-explore .ex-pair .ex-off{flex:0 0 82px; width:82px}
+#view-explore .ex-cpair #ex-cm{flex:0 0 96px; width:96px}
+#view-explore .ex-cpair #ex-c{flex:1; min-width:0}
+#view-explore .ex-filters{display:flex; flex-wrap:wrap; align-items:center; gap:6px 8px; padding:9px 0; border-bottom:1px solid var(--rule); font-size:12.5px}
+#view-explore .ex-flab{min-width:72px}
+.ex-chip{display:inline-flex; align-items:center; gap:6px; background:var(--ink); color:#fff; font-size:12px; font-weight:600; padding:3px 4px 3px 9px}
+.ex-chip button{background:none; border:0; color:#fff; cursor:pointer; font-size:14px; line-height:1; padding:0 3px; opacity:.7}
+.ex-chip button:hover{opacity:1}
+#view-explore .ex-add{display:inline-flex; gap:4px; margin-left:auto}
+#view-explore .ex-add select{max-width:200px; padding:4px 22px 4px 6px; font-size:12px}
+#view-explore .ex-add input{width:72px; padding:4px 6px; font-size:12px}
+#view-explore .ex-addb{margin:0; padding:4px 12px; font-size:12px}
+#view-explore .ex-quick{display:inline-flex; flex-wrap:wrap; gap:4px 10px; flex-basis:100%; padding-left:80px}
+#view-explore #ex-hl{width:180px; padding:4px 8px; font-size:12px}
+#view-explore .ex-togs{display:inline-flex; margin-left:auto}
+.ex-tog{background:var(--paper); border:1px solid var(--rule-dk); color:var(--ink-2); font-size:11.5px; font-weight:700; padding:4px 10px; cursor:pointer; margin-left:-1px}
+.ex-tog.on{background:var(--ink); border-color:var(--ink); color:#fff; position:relative}
+.ex-fig{margin:18px 0 8px}
+.ex-fig figcaption{display:grid; grid-template-columns:1fr auto; column-gap:16px; align-items:end}
+.ex-title{grid-column:1; font-size:22px; font-weight:700; margin:0; letter-spacing:-.01em; line-height:1.2}
+.ex-sub{grid-column:1; color:var(--muted); font-size:13px; margin-top:3px}
+.ex-legend{grid-column:2; grid-row:1 / span 2; display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted); text-align:right}
+.ex-ramp{display:inline-flex; align-items:center; gap:6px; font-family:var(--mono)}
+.ex-ramp b{display:inline-block; width:120px; height:9px; background:linear-gradient(90deg,rgb(50,110,180),rgb(205,205,205),rgb(200,40,40))}
+.ex-ramp i{font-style:normal}
+.ex-canvas{position:relative; height:min(580px,68vh); margin-top:10px}
+.ex-src{display:flex; justify-content:space-between; gap:12px; border-top:1px solid var(--rule); margin-top:6px; padding-top:6px; font-size:11.5px; color:var(--muted)}
+@media (max-width:760px){
+  #view-explore .ex-axes{grid-template-columns:1fr}
+  #view-explore .ex-add{margin-left:0; flex-wrap:wrap}
+  #view-explore .ex-quick{padding-left:0}
+  #view-explore .ex-togs{margin-left:0}
+  .ex-fig figcaption{grid-template-columns:1fr}
+  .ex-legend{grid-column:1; grid-row:auto; text-align:left}
+}

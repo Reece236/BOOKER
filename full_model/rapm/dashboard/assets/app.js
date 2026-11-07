@@ -2467,6 +2467,7 @@
     OKC:"#007AC1", ORL:"#0077C0", PHI:"#006BB6", PHO:"#E56020", POR:"#E03A3E",
     SAC:"#5A2D81", SAS:"#8a8d8f", TOR:"#CE1141", UTA:"#002B5C", WAS:"#002B5C",
   };
+  window.BOOKER_TEAM_COLOR = TEAM_COLOR;                 // explore.js (team chart builder)
   const FM = { games: D.games || [], pg: D.playerGames || {}, gameR: null,
                date: null, mtab: "ratings", curGi: null, standMode: null };
   // official NBA logos (data_ingest/fetch_team_logos.py -> assets/logos/{ABBR}.svg)
@@ -3087,6 +3088,7 @@
   /* ---- Team page ---- */
   const TS_TABS = [["overview", "Overview"], ["schedule", "Schedule"], ["roster", "Roster"],
     ["strengths", "Strengths"], ["value", "Value"], ["injuries", "Injuries"]];
+  window.openTeam = (t) => openTeam(t);              // explore.js
   function openTeam(ab) {
     const X = tsData();
     if (!X.T[ab]) return;
