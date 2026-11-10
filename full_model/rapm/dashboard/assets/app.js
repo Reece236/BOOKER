@@ -389,7 +389,8 @@
     D.xva.rows.forEach((r) => {
       if (r[C.season] !== LIVE_SEASON) return;
       if (r[C.e_pts] != null) XPTS[r[C.pid]] = r[C.e_pts];
-      XEXP[r[C.pid]] = { g: r[C.e_g], mpg: r[C.e_mpg], pts: r[C.e_pts], reb: r[C.e_reb], ast: r[C.e_ast], tpm: r[C.e_tpm] };
+      XEXP[r[C.pid]] = { g: r[C.e_g], mpg: r[C.e_mpg], pts: r[C.e_pts], reb: r[C.e_reb], ast: r[C.e_ast], tpm: r[C.e_tpm],
+                         stl: r[C.e_stl], blk: r[C.e_blk] };
     });
   }
   // team games played so far (live season) -> share of the 82 still to play
@@ -2653,6 +2654,53 @@
     return `<div style="display:flex;gap:12px;flex-wrap:wrap">${side(g.home)}${side(g.away)}</div>
       <p class="result-note">Lineup impact, 0\u201310 \u00b7 6.6 = average game</p>`;
   }
+  /* ---- expected stat lines (game previews) -------------------------------------------
+   * 1) the props model's game-specific line (forecast/props.py: rates updated every game,
+   *    pace of both teams, injury report; conditional on playing), next ~7 game days;
+   * 2) otherwise season rates: per-game numbers so far blended with the preseason line
+   *    (PACE_K games of expectation, as the 82-game pace), top 10 in minutes, CBS-listed
+   *    absences removed, minutes scaled to 240 with counting stats scaled alongside. */
+  const PROP_BY_GID = (() => {
+    const P = D.props; if (!P || !P.rows) return {};
+    const C = Object.fromEntries(P.cols.map((c, i) => [c, i])), by = {};
+    P.rows.forEach((r) => (by[r[C.gid]] = by[r[C.gid]] || []).push({ pid: r[C.pid], name: r[C.name], team: r[C.team],
+      min: r[C.min], pts: r[C.pts], reb: r[C.reb], ast: r[C.ast], tpm: r[C.tpm], stl: r[C.stl], blk: r[C.blk], status: r[C.status] || "" }));
+    return by;
+  })();
+  function seasonRateLines(ab, date) {
+    const cbs = (D.fantasy && D.fantasy.injCbs) || {};
+    const out = (pid) => { const x = cbs[pid]; return !!x && (x[3] === 1 || (x[2] && x[2] > date)); };
+    const rows = D.players.filter((p) => p.season === LIVE_SEASON && p.team === ab && !out(p.pid)).map((p) => {
+      const L = p.live || {}, X = XEXP[p.pid] || {}, gp = L.gp || 0;
+      const bl = (a, e) => (a == null ? e : e == null ? a : (gp * a + PACE_K * e) / (gp + PACE_K));
+      return { pid: p.pid, name: p.player, team: ab, min: bl(L.mpg, X.mpg), pts: bl(L.pts, X.pts), reb: bl(L.reb, X.reb),
+               ast: bl(L.ast, X.ast), tpm: bl(L.tpm, X.tpm), stl: bl(L.stl, X.stl), blk: bl(L.blk, X.blk), status: "" };
+    }).filter((r) => r.min > 0).sort((a, b) => b.min - a.min).slice(0, 10);
+    const f = 240 / Math.max(1, rows.reduce((s, r) => s + r.min, 0));
+    rows.forEach((r) => ["min", "pts", "reb", "ast", "tpm", "stl", "blk"].forEach((k) => { if (r[k] != null) r[k] *= f; }));
+    return rows;
+  }
+  function expectedLinesHtml(g) {
+    if (g.hPts != null || g.season !== LIVE_SEASON) return "";
+    const props = PROP_BY_GID[g.id];
+    const n1 = (v) => (v == null ? "—" : (+v).toFixed(1));
+    const side = (ab) => {
+      const rows = (props ? props.filter((r) => r.team === ab) : seasonRateLines(ab, g.date)).sort((a, b) => b.min - a.min);
+      if (!rows.length) return "";
+      const tot = (k) => rows.reduce((s, r) => s + (r[k] || 0), 0);
+      return `<div><h3 class="sub-head">${tmono(ab)} ${teamName(ab)}</h3><div class="table-scroll"><table class="grid xl-table"><thead><tr>
+        <th class="col-text">Player</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>3PM</th><th>STL</th><th>BLK</th></tr></thead><tbody>` +
+        rows.map((r) => `<tr class="rl-row" data-pid="${r.pid}"><td class="col-text">${r.name}${r.status ? ` <span class="ts-inj gtd" title="injury report">${r.status.toUpperCase().slice(0, 1)}</span>` : ""}</td>
+          <td>${Math.round(r.min)}</td><td><b>${n1(r.pts)}</b></td><td>${n1(r.reb)}</td><td>${n1(r.ast)}</td><td>${n1(r.tpm)}</td><td>${n1(r.stl)}</td><td>${n1(r.blk)}</td></tr>`).join("") +
+        // totals only for the 240-minute season-rate rotation; "if he plays" lines don't add up to a team
+        (props ? `</tbody></table></div></div>` : `<tr class="ts-tot"><td class="col-text">Total</td><td></td><td><b>${Math.round(tot("pts"))}</b></td><td>${Math.round(tot("reb"))}</td><td>${Math.round(tot("ast"))}</td>
+          <td>${n1(tot("tpm"))}</td><td>${n1(tot("stl"))}</td><td>${n1(tot("blk"))}</td></tr></tbody></table></div></div>`);
+    };
+    const h = side(g.home), a = side(g.away);       // home first, as in the match header
+    if (!a && !h) return "";
+    return `<div class="panel"><h3 class="panel-title">Expected stat lines <span class="panel-hint">${props ? "per game, if he plays" : "season rates"}</span></h3>
+      <div class="xl-wrap">${h}${a}</div></div>`;
+  }
   function matchPreviewHtml(g) {
     const done = g.hPts != null;
     const rows = [];
@@ -2664,7 +2712,7 @@
       const hit = (g.pHome >= 0.5) === (g.hPts > g.aPts);
       rows.push(`<div class="vderiv-line"><em>Result vs model</em><b class="${hit ? "pos" : "neg"}">${hit ? "model favorite won" : "upset vs model"}</b></div>`);
     }
-    return `<div class="panel">${rows.join("") || `<p class="result-note">No model line for this game.</p>`}</div>`;
+    return `<div class="panel">${rows.join("") || `<p class="result-note">No model line for this game.</p>`}</div>` + expectedLinesHtml(g);
   }
   function matchH2HHtml(g) {
     const pair = [g.home, g.away];

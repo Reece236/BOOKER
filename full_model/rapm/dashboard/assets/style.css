@@ -793,3 +793,10 @@ table.grid.ts-roster tbody td,table.grid.ts-roster thead th{padding-left:7px; pa
   .ex-fig figcaption{grid-template-columns:1fr}
   .ex-legend{grid-column:1; grid-row:auto; text-align:left}
 }
+
+/* table rows that reuse .rl-row for the click handler (box score, expected lines) stay table rows */
+tr.rl-row{display:table-row; padding:0; cursor:pointer}
+tr.rl-row:hover{background:#f7f7f7}
+.xl-wrap{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:28px}
+.xl-wrap .sub-head{display:flex; align-items:center; gap:8px; margin-top:6px}
+@media (max-width:900px){ .xl-wrap{grid-template-columns:minmax(0,1fr)} }
