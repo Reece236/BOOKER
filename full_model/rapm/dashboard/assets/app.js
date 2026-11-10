@@ -451,6 +451,7 @@
       const half = (p._lnow - o - d) / 2;
       o += half; d += half;
       p._lsplit = exact ? "exact" : "approx";
+      p._loff = o; p._ldef = d;                       // explore.js: live offense / defense now
       p._lwaaO = KPM * p._lmin * o; p._lwaaD = KPM * p._lmin * d;
       p._pwaa = p._lwaa + KPM * p._prem * p._lnow;
       p._pwaaO = p._lwaaO + KPM * p._prem * o; p._pwaaD = p._lwaaD + KPM * p._prem * d;

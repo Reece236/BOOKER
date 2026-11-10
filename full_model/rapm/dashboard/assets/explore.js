@@ -36,14 +36,18 @@
   PLAYERS.forEach((p) => { if (!NAME[p.pid]) NAME[p.pid] = p.player; });
   Object.values(XV).forEach((x) => { const pid = x.PLAYER_ID != null ? x.PLAYER_ID : x.pid; if (!NAME[pid] && x.player) NAME[pid] = x.player; });
   const SEASONS = Array.from(new Set(PLAYERS.map((p) => p.season).concat(Object.values(XV).map((x) => x.season)))).sort((a, b) => a - b);
-  const PROJ_FROM = Math.min(...PLAYERS.filter((p) => p.predictive).map((p) => p.season).concat([9999]));
-  const LAST_DONE = Math.max(...SEASONS.filter((s) => s < PROJ_FROM));
+  // LIVE = season in progress: real games so far (not its preseason projection). Projection
+  // seasons are the ones after it.
+  const PROJ_FROM = Math.min(...PLAYERS.filter((p) => p.predictive && p.season > LIVE).map((p) => p.season).concat([9999]));
+  const LAST_DONE = Math.max(...SEASONS.filter((s) => s < LIVE));
+  const LMIN = 150, LG = 5;                               // live-season thresholds (minutes, games)
 
   // context for one player-season (null if the player has no row of any kind that season)
   function ctx(pid, season) {
     const k = pid + ":" + season, p = PL[k], x = XV[k];
     if (!p && !x) return null;
-    return { pid, season, p: p || {}, x: x || {}, proj: !!(p && p.predictive) };
+    const live = season === LIVE;
+    return { pid, season, p: p || {}, x: x || {}, live, played: live && !!(p && p.live), proj: !!(p && p.predictive) && !live };
   }
   // age: only forecast rows carry it -> derive from the nearest row of the player that has one
   const AGE = {};
@@ -61,16 +65,18 @@
   // [id, label, group, kind, getter(ctx)]; kind: num | pct (0-1, shown x100) | money ($M) | int
   const actualOnly = (f) => (c) => (c.proj ? null : f(c));
   const xv = (k) => (c) => (num(c.x[k]) ? c.x[k] : null);
-  const minAct = (c) => (num(c.x.min) ? c.x.min : c.proj ? null : c.p.min);
+  const minAct = (c) => (num(c.x.min) ? c.x.min : c.live ? (c.played ? c.p._lmin : null) : c.proj ? null : c.p.min);
+  // live season: the in-season numbers (app.js _l* fields); null for players who have not played
+  const lf = (k, f) => (c) => (c.live ? (c.played ? c.p[k] : null) : f(c));
   const ME = [
-    ["booker", "BOOKER (net /100)", "Impact", "num", (c) => c.p.bookerScore],
-    ["off", "BOOKER offense /100", "Impact", "num", (c) => c.p.bookerOff],
-    ["def", "BOOKER defense /100", "Impact", "num", (c) => c.p.bookerDef],
-    ["waa", "Wins above average", "Impact", "num", (c) => c.p.waa],
-    ["waa_off", "WAA offense", "Impact", "num", (c) => c.p.waaOff],
-    ["waa_def", "WAA defense", "Impact", "num", (c) => c.p.waaDef],
-    ["rank", "BOOKER rank", "Impact", "int", (c) => c.p.rank],
-    ["real_pm", "Real on-court +/- /100", "Impact", "num", (c) => c.p.real_pm],
+    ["booker", "BOOKER (net /100)", "Impact", "num", lf("_lnow", (c) => c.p.bookerScore)],
+    ["off", "BOOKER offense /100", "Impact", "num", lf("_loff", (c) => c.p.bookerOff)],
+    ["def", "BOOKER defense /100", "Impact", "num", lf("_ldef", (c) => c.p.bookerDef)],
+    ["waa", "Wins above average", "Impact", "num", lf("_lwaa", (c) => c.p.waa)],
+    ["waa_off", "WAA offense", "Impact", "num", lf("_lwaaO", (c) => c.p.waaOff)],
+    ["waa_def", "WAA defense", "Impact", "num", lf("_lwaaD", (c) => c.p.waaDef)],
+    ["rank", "BOOKER rank", "Impact", "int", (c) => (c.live ? null : c.p.rank)],
+    ["real_pm", "Real on-court +/- /100", "Impact", "num", (c) => (c.live ? (c.played ? c.p.live.pm100 : null) : c.p.real_pm)],
     ["unc", "Rating uncertainty (sd)", "Impact", "num", (c) => (num(c.p.sdOff) && num(c.p.sdDef) ? Math.hypot(c.p.sdOff, c.p.sdDef) : null)],
     ["grade", "Grade (0-100)", "Impact", "int", (c) => c.p.grade],
     ["grade_off", "Offensive grade", "Impact", "int", (c) => c.p.gradeOff],
@@ -79,7 +85,7 @@
     ["opp_q", "Opponent quality faced", "Context", "num", (c) => c.p.opp_quality],
     ["tm_q", "Teammate quality", "Context", "num", (c) => c.p.tm_quality],
     ["age", "Age", "Context", "int", ageOf],
-    ["min", "Minutes (projected for future seasons)", "Context", "int", (c) => c.p.min != null ? c.p.min : c.x.min],
+    ["min", "Minutes (so far this season, projected for future ones)", "Context", "int", (c) => (c.live ? minAct(c) : c.p.min != null ? c.p.min : c.x.min)],
     ["height", "Height (in)", "Context", "int", (c) => c.p.heightIn],
     ["value", "True value ($M/yr)", "Contract", "money", (c) => c.p.trueValue],
     ["salary", "Market AAV ($M/yr)", "Contract", "money", (c) => c.p.marketAav2026],
@@ -101,7 +107,11 @@
   const EXP = BOX.concat([["min", "Minutes", "int"], ["booker", "BOOKER", "num"], ["waa", "WAA", "num"]]);
   EXP.forEach(([k, l, kind]) => {
     if (!XC.includes("e_" + k)) return;
-    const act = k === "booker" ? actualOnly((c) => c.p.bookerScore) : k === "waa" ? actualOnly((c) => c.p.waa) : k === "min" ? minAct : xv(k);
+    // live season: BOOKER now vs preseason; WAA on 82-game pace vs the full-season expectation;
+    // minutes have no fair so-far comparison (use MPG)
+    const act = k === "booker" ? actualOnly((c) => (c.live ? (c.played ? c.p._lnow : null) : c.p.bookerScore))
+      : k === "waa" ? actualOnly((c) => (c.live ? (c.played ? c.p._pwaa : null) : c.p.waa))
+      : k === "min" ? (c) => (c.live ? null : minAct(c)) : xv(k);
     ME.push(["x" + k, `Expected ${l === l.toUpperCase() ? l : l.replace(" per game", "").toLowerCase() + (l.includes("per game") ? " per game" : "")}`, "Expected", kind, xv("e_" + k)]);
     ME.push([k + "_oe", `${l.replace(" per game", "")} over expected`, "Expected", kind, (c) => { const a = act(c), e = c.x["e_" + k]; return num(a) && num(e) ? a - e : null; }]);
   });
@@ -120,8 +130,11 @@
     ["live_gp", `${lab(LIVE)} so far: games`, "Live", "int", lv((L) => L.gp)],
     ["live_pts", `${lab(LIVE)} so far: points per game`, "Live", "num", lv((L) => L.pts)],
     ["live_gr", `${lab(LIVE)} so far: avg game rating`, "Live", "num", lv((L) => L.gameRating)],
-    ["live_now", `${lab(LIVE)} in-season rating`, "Live", "num", lv((L) => L.ratingNow)],
-    ["live_dr", `${lab(LIVE)} change since opener`, "Live", "num", lv((L) => (num(L.ratingNow) && num(L.ratingOpen) ? L.ratingNow - L.ratingOpen : null))]);
+    ["live_dr", `${lab(LIVE)} BOOKER change since preseason`, "Live", "num", (c) => (c.played ? c.p._ldelta : null)],
+    ["pre_booker", `${lab(LIVE)} preseason BOOKER (projection)`, "Live", "num", (c) => (c.live ? c.p.bookerScore : null)],
+    ["pre_waa", `${lab(LIVE)} preseason WAA (projection)`, "Live", "num", (c) => (c.live ? c.p.waa : null)],
+    ["pre_min", `${lab(LIVE)} projected minutes`, "Live", "int", (c) => (c.live ? c.p.projMin : null)],
+    ["pace_waa", `${lab(LIVE)} WAA on 82-game pace`, "Live", "num", (c) => (c.played ? c.p._pwaa : null)]);
   // skills (value + percentile)
   const skillKeys = {};
   PLAYERS.forEach((p) => p.skills && Object.entries(p.skills).forEach(([k, v]) => (skillKeys[k] = skillKeys[k] || [v.label || k, v.fmt])));
@@ -221,16 +234,16 @@
     ["Fell short of their points projection", `season:${LAST_DONE} min>=1000 pts_oe<=-3 sort:pts_oe cols:pts,xpts,pts_oe,booker,booker_oe,age`],
     ["Beat their WAA projection", `season:${LAST_DONE} min>=1000 sort:-waa_oe cols:waa,xwaa,waa_oe,min_act,xmin,booker,age`],
     ["Biggest risers last season", `season:${LAST_DONE} min>=1500 min@-1>=1500 sort:-booker cols:booker@-1,booker,age,off,def`],
-    ["Projected risers next season", `season:${PROJ_FROM} min>=1200 min@-1>=1200 sort:-booker cols:booker@-1,booker,waa@-1,waa,age`],
+    ["Projected risers next season", `season:${PROJ_FROM} min>=1200 pre_min@-1>=1200 sort:-booker cols:booker@-1,booker,waa,age`],
     ["Young and already good", `season:${LAST_DONE} age<=23 booker>=1 min>=1000 sort:-booker cols:age,booker,off,def,waa,proj_next`],
     ["Two-way players", `season:${LAST_DONE} pc_offense>=75 pc_defense>=75 min>=1000 sort:-booker cols:booker,off,def,grade,waa`],
     ["Most underpaid", `season:${LAST_DONE} min>=1000 sort:-surplus cols:value,salary,surplus,booker,age`],
     ["3P luck: due to cool off", `season:${LAST_DONE} min>=1000 mv_luck3>=0.03 sort:-mv_luck3 cols:mv_luck3,sk_three_pct,fg3_pct,mv_exp,booker`],
     ["Hot starts this season", `season:${LIVE} live_gp>=3 sort:-live_dr cols:live_gp,live_pts,live_gr,live_dr,booker,xpts`],
   ];
-  const sq = parse(`season:${LAST_DONE} min>=1000 sort:-booker cols:age,min,booker,off,def,waa,grade`, { season: String(LAST_DONE), cols: [] }).q;
-  const st = { base: String(LAST_DONE), team: "", x: { m: "off", o: 0 }, y: { m: "def", o: 0 }, c: null, size: null, cmode: "team",
-               filters: [{ m: "min", o: 0, op: ">=", v: 1000 }], hl: [], labels: true, trend: false, ident: false, avg: true, useSearch: false };
+  const sq = parse(`season:${LIVE} min>=${LMIN} sort:-booker cols:age,min,booker,off,def,waa,pts`, { season: String(LIVE), cols: [] }).q;
+  const st = { base: String(LIVE), team: "", x: { m: "off", o: 0 }, y: { m: "def", o: 0 }, c: null, size: null, cmode: "team",
+               filters: [{ m: "min", o: 0, op: ">=", v: LMIN }], hl: [], labels: true, trend: false, ident: false, avg: true, useSearch: false };
   function saveHash() {
     const s = view === "search" ? { v: view, q: serialize(sq) } : view === "chart" ? { v: view, mode: cmode, s: cmode === "team" ? stt : st } : { v: view };
     try { history.replaceState(null, "", "#explore=" + encodeURIComponent(JSON.stringify(s))); } catch (e) { /* file:// */ }
@@ -276,7 +289,7 @@
   }
   function renderSearch() {
     const teams = Array.from(new Set(PLAYERS.map((p) => p.team).filter((t) => t && t.length === 3))).sort();
-    const sOpts = [["all", "All completed seasons"]].concat(SEASONS.slice().reverse().map((s) => [String(s), lab(s) + (s >= PROJ_FROM ? " (projected)" : s === LIVE ? " (live)" : "")]));
+    const sOpts = [["all", "All completed seasons"]].concat(SEASONS.slice().reverse().map((s) => [String(s), lab(s) + (s >= PROJ_FROM ? " (projected)" : s === LIVE ? " (so far)" : "")]));
     const isRange = !sOpts.some(([v]) => v === sq.season);
     $("#ex-body").innerHTML = `
       <div class="controls" style="align-items:center">
@@ -416,7 +429,14 @@
   (D.preseason || []).forEach((r) => { const o = nat(r.team, r.season); setIf(o, "preW", num(r.projWins) ? r.projWins : r.simMean);
     setIf(o, "preNet", r.predNet); setIf(o, "pPO", r.pPlayoff); setIf(o, "pCh", r.pChamp); setIf(o, "wins", r.actualWins); });
   ((D.liveOdds && D.liveOdds.rows) || []).forEach((r) => { const o = nat(r.team, LIVE); setIf(o, "nowW", r.projWins); setIf(o, "nowNet", r.net);
+    setIf(o, "wins", r.w); setIf(o, "losses", r.l);
     setIf(o, "nowPO", r.pPlayoff); setIf(o, "nowCh", r.pChamp); });
+  {                                       // point differential per game from real regular-season scores
+    const acc = {};
+    (D.games || []).forEach((g) => { if (g.type !== "R" || !num(g.hPts) || !num(g.aPts)) return;
+      [[g.home, g.hPts - g.aPts], [g.away, g.aPts - g.hPts]].forEach(([t, d]) => { const k = t + ":" + g.season; (acc[k] = acc[k] || [0, 0]); acc[k][0] += d; acc[k][1]++; }); });
+    Object.entries(acc).forEach(([k, [d, n]]) => { const [t, s] = k.split(":"); const o = nat(t, +s); o.mov = d / n; o.gp = n; });
+  }
   const _TS = {};
   function teamSeason(season) {
     if (_TS[season]) return _TS[season];
@@ -426,7 +446,8 @@
     Object.values(out).forEach((T) => (T.n = NATIVE[T.team + ":" + season] || {}));
     return (_TS[season] = out);
   }
-  const wMin = (c) => (num(c.x.min) && c.x.min > 0 ? c.x.min : num(c.p.min) && c.p.min > 0 ? c.p.min : 0);
+  const wMin = (c) => (c.live ? (c.played ? minAct(c) || 0 : 0)            // live: minutes actually played
+    : num(c.x.min) && c.x.min > 0 ? c.x.min : num(c.p.min) && c.p.min > 0 ? c.p.min : 0);
   function wavg(T, f) {
     let s = 0, w = 0;
     T.roster.forEach((c) => { const v = f(c), m = wMin(c); if (num(v) && m > 0) { s += v * m; w += m; } });
@@ -443,7 +464,10 @@
   function ratio(T, a, b) { const A = perGame(T, a), B = perGame(T, b); return num(A) && num(B) && B > 0 ? A / B : null; }
   const pget = (id) => (c) => { const m = M[id]; if (!m) return null; const v = m.get(c); return num(v) ? (m.kind === "money" ? v / 1e6 : v) : null; };
   const TE = [
-    ["t_wins", "Wins (actual)", "Results", "num", (T) => T.n.wins],
+    ["t_wins", "Wins (so far this season)", "Results", "num", (T) => T.n.wins],
+    ["t_wpct", "Win %", "Results", "pct", (T) => (num(T.n.wins) && num(T.n.losses) && T.n.wins + T.n.losses > 0 ? T.n.wins / (T.n.wins + T.n.losses)
+      : num(T.n.wins) && num(T.n.gp) && T.n.gp > 0 ? T.n.wins / T.n.gp : num(T.n.wins) ? T.n.wins / 82 : null)],
+    ["t_mov", "Point differential per game", "Results", "num", (T) => T.n.mov],
     ["t_net", "Net rating (actual)", "Results", "num", (T) => T.n.net],
     ["t_prew", "Preseason projected wins", "Results", "num", (T) => T.n.preW],
     ["t_wvp", "Wins vs preseason projection", "Results", "num", (T) => (num(T.n.wins) && num(T.n.preW) ? T.n.wins - T.n.preW : null)],
@@ -512,25 +536,28 @@
   }
 
   /* ---------- state */
+  const LV = String(LIVE), mn = (v) => ({ m: "min", o: 0, op: ">=", v });
   const CHART_PRESETS = [
-    ["od", "Offense vs defense", { x: { m: "off", o: 0 }, y: { m: "def", o: 0 }, base: String(LAST_DONE), ident: false, filters: [{ m: "min", o: 0, op: ">=", v: 1000 }] }],
-    ["3pt", "3PA vs 3P% (min 3 3PA/G)", { x: { m: "fg3a", o: 0 }, y: { m: "fg3_pct", o: 0 }, base: String(LAST_DONE), ident: false, filters: [{ m: "fg3a", o: 0, op: ">=", v: 3 }, { m: "g", o: 0, op: ">=", v: 40 }] }],
-    ["pts", "Points vs expected", { x: { m: "xpts", o: 0 }, y: { m: "pts", o: 0 }, base: String(LAST_DONE), ident: true, filters: [{ m: "min", o: 0, op: ">=", v: 1000 }] }],
-    ["bkx", "BOOKER vs expected", { x: { m: "xbooker", o: 0 }, y: { m: "booker", o: 0 }, base: String(LAST_DONE), ident: true, filters: [{ m: "min", o: 0, op: ">=", v: 1000 }] }],
-    ["yoy", "BOOKER year over year", { x: { m: "booker", o: -1 }, y: { m: "booker", o: 0 }, base: String(LAST_DONE), ident: true, filters: [{ m: "min", o: 0, op: ">=", v: 1000 }] }],
-    ["next", "Last season vs projected", { x: { m: "booker", o: -1 }, y: { m: "booker", o: 0 }, base: String(PROJ_FROM), ident: true, filters: [{ m: "min", o: 0, op: ">=", v: 1000 }] }],
-    ["age", "Age curve", { x: { m: "age", o: 0 }, y: { m: "booker", o: 0 }, base: "all", ident: false, filters: [{ m: "min", o: 0, op: ">=", v: 1000 }] }],
-    ["value", "Value vs salary", { x: { m: "salary", o: 0 }, y: { m: "value", o: 0 }, base: String(LAST_DONE), ident: true, filters: [{ m: "min", o: 0, op: ">=", v: 1000 }] }],
+    ["od", "Offense vs defense", { x: { m: "off", o: 0 }, y: { m: "def", o: 0 }, base: LV, ident: false, filters: [mn(LMIN)] }],
+    ["pre", "BOOKER now vs preseason projection", { x: { m: "pre_booker", o: 0 }, y: { m: "booker", o: 0 }, base: LV, ident: true, filters: [mn(LMIN)] }],
+    ["3pt", "3PA vs 3P% (min 3 3PA/G)", { x: { m: "fg3a", o: 0 }, y: { m: "fg3_pct", o: 0 }, base: LV, ident: false, filters: [{ m: "fg3a", o: 0, op: ">=", v: 3 }, { m: "g", o: 0, op: ">=", v: LG }] }],
+    ["pts", "Points vs expected", { x: { m: "xpts", o: 0 }, y: { m: "pts", o: 0 }, base: LV, ident: true, filters: [mn(LMIN)] }],
+    ["yoy", "Last season vs this season", { x: { m: "booker", o: -1 }, y: { m: "booker", o: 0 }, base: LV, ident: true, filters: [mn(LMIN), { m: "min", o: -1, op: ">=", v: 1000 }] }],
+    ["pace", "WAA: 82-game pace vs preseason", { x: { m: "pre_waa", o: 0 }, y: { m: "pace_waa", o: 0 }, base: LV, ident: true, filters: [mn(LMIN)] }],
+    ["value", "Value vs salary", { x: { m: "salary", o: 0 }, y: { m: "value", o: 0 }, base: LV, ident: true, filters: [mn(LMIN)] }],
+    ["age", "Age curve (completed seasons)", { x: { m: "age", o: 0 }, y: { m: "booker", o: 0 }, base: "all", ident: false, filters: [mn(1000)] }],
+    ["bkx", `BOOKER vs expected, ${lab(LAST_DONE)}`, { x: { m: "xbooker", o: 0 }, y: { m: "booker", o: 0 }, base: String(LAST_DONE), ident: true, filters: [mn(1000)] }],
   ].filter(([, , p]) => M[p.x.m] && M[p.y.m]);
   const TEAM_PRESETS = [
-    ["tod", "Roster offense vs defense", { x: { m: "t_off", o: 0 }, y: { m: "t_def", o: 0 }, base: String(LAST_DONE), ident: false }],
-    ["twins", "Projected vs actual wins", { x: { m: "t_prew", o: 0 }, y: { m: "t_wins", o: 0 }, base: String(LAST_DONE), ident: true }],
-    ["t3", "3PA rate vs 3P%", { x: { m: "tb_fg3a_rate", o: 0 }, y: { m: "tb_fg3_pct", o: 0 }, base: String(LAST_DONE), ident: false }],
-    ["tsk", "Rim protection vs perimeter D", { x: { m: "tpc_rim_protect", o: 0 }, y: { m: "tpc_def_perimeter", o: 0 }, base: String(LAST_DONE), ident: false }],
-    ["tage", "Age vs wins", { x: { m: "t_age", o: 0 }, y: { m: "t_wins", o: 0 }, base: "all", ident: false }],
-    ["tpay", "Payroll vs wins", { x: { m: "t_pay", o: 0 }, y: { m: "t_wins", o: 0 }, base: String(LAST_DONE), ident: false }],
+    ["tod", "Roster offense vs defense", { x: { m: "t_off", o: 0 }, y: { m: "t_def", o: 0 }, base: LV, ident: false }],
+    ["tnow", "Preseason vs projected wins now", { x: { m: "t_prew", o: 0 }, y: { m: "t_noww", o: 0 }, base: LV, ident: true }],
+    ["tmov", "Point differential vs roster BOOKER", { x: { m: "t_booker", o: 0 }, y: { m: "t_mov", o: 0 }, base: LV, ident: false }],
+    ["t3", "3PA rate vs 3P%", { x: { m: "tb_fg3a_rate", o: 0 }, y: { m: "tb_fg3_pct", o: 0 }, base: LV, ident: false }],
+    ["tsk", "Rim protection vs perimeter D", { x: { m: "tpc_rim_protect", o: 0 }, y: { m: "tpc_def_perimeter", o: 0 }, base: LV, ident: false }],
+    ["tpay", "Payroll vs win %", { x: { m: "t_pay", o: 0 }, y: { m: "t_wpct", o: 0 }, base: LV, ident: false }],
+    ["twins", `Projected vs actual wins, ${lab(LAST_DONE)}`, { x: { m: "t_prew", o: 0 }, y: { m: "t_wins", o: 0 }, base: String(LAST_DONE), ident: true }],
   ].filter(([, , p]) => TM[p.x.m] && TM[p.y.m]);
-  const stt = { x: { m: "t_off", o: 0 }, y: { m: "t_def", o: 0 }, c: null, size: null, cmode: "team", base: String(LAST_DONE),
+  const stt = { x: { m: "t_off", o: 0 }, y: { m: "t_def", o: 0 }, c: null, size: null, cmode: "team", base: String(LIVE),
                 filters: [], hl: [], labels: true, trend: false, ident: false, avg: true };
   let cmode = "player";
   const S = () => (cmode === "team" ? stt : st);
@@ -543,15 +570,16 @@
     if (st.avg == null) st.avg = true;
     if (st.size === undefined) st.size = null;
   }
-  const QUICK = [["min", ">=", 1000, "Min minutes"], ["g", ">=", 40, "Min games"], ["fg3a", ">=", 3, "Min 3PA/G"],
-                 ["fga", ">=", 10, "Min FGA/G"], ["mpg", ">=", 20, "Min MPG"], ["age", "<=", 25, "Max age"]].filter(([m]) => M[m]);
+  const QUICK = () => { const lv = st.base === String(LIVE);
+    return [["min", ">=", lv ? LMIN : 1000, "Min minutes"], ["g", ">=", lv ? LG : 40, "Min games"], ["fg3a", ">=", 3, "Min 3PA/G"],
+            ["fga", ">=", 10, "Min FGA/G"], ["mpg", ">=", 20, "Min MPG"], ["age", "<=", 25, "Max age"]].filter(([m]) => M[m]); };
 
   function renderChart() {
     normSt();
     const A = MODES[cmode], s = S(), list = A.list;
     if (!A.reg[s.x.m]) s.x = { m: list[0][0], o: 0 };
     if (!A.reg[s.y.m]) s.y = { m: list[1][0], o: 0 };
-    const sOpts = [["all", "All completed seasons"]].concat(SEASONS.slice().reverse().map((v) => [String(v), lab(v) + (v >= PROJ_FROM ? " (proj.)" : v === LIVE ? " (live)" : "")]));
+    const sOpts = [["all", "All completed seasons"]].concat(SEASONS.slice().reverse().map((v) => [String(v), lab(v) + (v >= PROJ_FROM ? " (proj.)" : v === LIVE ? " (so far)" : "")]));
     if (!sOpts.some(([v]) => v === s.base)) sOpts.unshift([s.base, s.base]);
     const presets = cmode === "team" ? TEAM_PRESETS : CHART_PRESETS;
     const axis = (k, nm, opt) => `<label class="ex-ax"><span>${nm}</span><span class="ex-pair">
@@ -577,7 +605,7 @@
       </div>
       <div class="ex-filters"><span class="ex-flab">Filters</span>${fchips || `<span class="muted">none</span>`}
         <span class="ex-add"><select id="ex-fm">${optionsFor(list, cmode === "team" ? "t_wins" : "fg3a")}</select><select id="ex-fop">${OPS.map((o) => `<option>${o}</option>`).join("")}</select><input id="ex-fv" type="number" step="any" placeholder="value"><button class="btn ex-addb" id="ex-fadd">Add</button></span>
-        ${cmode === "player" ? `<span class="ex-quick">${QUICK.map(([m, op, v, l]) => `<button class="link-btn" data-q="${m}|${op}|${v}">+ ${l}</button>`).join("")}
+        ${cmode === "player" ? `<span class="ex-quick">${QUICK().map(([m, op, v, l]) => `<button class="link-btn" data-q="${m}|${op}|${v}">+ ${l}</button>`).join("")}
           <label title="Only rows matching the Search tab"><input type="checkbox" id="ex-us" ${st.useSearch ? "checked" : ""}> Search filters (${sq.filters.length})</label></span>` : ""}
       </div>
       <div class="ex-filters"><span class="ex-flab">Highlight</span>${s.hl.map((h, i) => chip(esc(h), `data-hx="${i}"`)).join("")}
@@ -733,7 +761,7 @@
         onClick: (e, els) => { const el = els.find((x) => x.datasetIndex === 0); if (el) A.open(R[el.index].it); } } });
     // headline, dek, legend, stats
     $("#ex-title").textContent = `${YL} vs. ${XL}`;
-    const fl = s.filters.map((f) => `${shortM(reg, f.m)} ${f.op} ${fmtFilterV(reg, f)}`);
+    const fl = s.filters.map((f) => `${shortM(reg, f.m)}${f.o ? offLab(f.o) : ""} ${f.op} ${fmtFilterV(reg, f)}`);
     $("#ex-sub").textContent = [multi ? `${lab(seasons[0])} to ${lab(seasons[seasons.length - 1])}` : lab(seasons[0]), `${n.toLocaleString()} ${A.noun}`].concat(fl).join(" · ");
     $("#ex-legend").innerHTML = s.cmode === "metric" && ks.length ? `<span>${esc(CL)}</span><span class="ex-ramp"><i>${showK(kindOf(reg, s.c.m), ks[0])}</i><b></b><i>${showK(kindOf(reg, s.c.m), ks[ks.length - 1])}</i></span>` : "";
     $("#ex-stats").textContent = n ? `r = ${fmt(rr, 2)}${s.ident ? ` · mean |y − x| ${showK(ky, rows.reduce((a, r) => a + Math.abs(r.y - r.x), 0) / n)}` : ""}` : "No rows match.";
