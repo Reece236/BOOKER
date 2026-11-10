@@ -1592,13 +1592,11 @@ def main():
             if gr.get("proj1") is not None:
                 row["gradeProj"] = [{"age": gr[f"proj{t}Age"], "grade": gr[f"proj{t}"],
                                      "letter": gr[f"proj{t}Letter"]} for t in (1, 2, 3)]
-            # make offense/defense/WAA/BOOKER HYBRID (50% skills + 50% impact)
-            if gr.get("hybBooker") is not None:
-                row["bookerScore"] = gr["hybBooker"]; row["bookerOff"] = gr["hybBkOff"]
-                row["bookerDef"] = gr["hybBkDef"]
-                row["bfOff100"] = gr["hybOff"]; row["bfDef100"] = gr["hybDef"]
-                row["waaOff"] = gr["hybWaaOff"]; row["waaDef"] = gr["hybWaaDef"]
-                row["waaModel"] = gr["hybWaa"]; row["waa"] = gr["hybWaa"]
+            # BOOKER / offense / defense / WAA stay the BookerFormer MODEL values. The 50/50
+            # skill blend (grades.py hyb*) was retired 2026-11: ranking next season's pure
+            # RAPM and real +/- it lost to the model on every cut (all and team-changers,
+            # CIs < 0), and a walk-forward skill weight picked 0 in every season 2020-25.
+            # The 0-100 grade (gradeLetter) still blends skills -- a separate, sticky view.
         nm = cv.norm_name(r.player)
         # True Value = skill-based fair AAV (BOOKER score, age penalty removed).
         # Pre-2018 rows have no BOOKER score -> derive one from waaModel & minutes
@@ -1611,8 +1609,8 @@ def main():
         players.append(row)
 
     # ---- predictive future-season rows: 2027 / 2028 / 2029 (3 years out).
-    # Each player's 3-year GRADE projection (aged along the curve) plus their 2026 hybrid
-    # BOOKER/WAA aged forward in value units. Static roster (the 2027 cloned roster).
+    # Each player's 3-year GRADE projection (aged along the curve) plus their 2026 MODEL
+    # BOOKER/WAA (BookerFormer; the skill blend is retired) aged forward in value units. Static roster (the 2027 cloned roster).
     # BOOKER-unit aging per (age-27)^2, FITTED (2026-10) on one-year changes of the hybrid
     # score (>=1000 min, >=200 next): rise -0.047, decline -0.040 (was a flat -0.06,
     # which over-aged veterans' 2028-29 rows)
@@ -1650,7 +1648,8 @@ def main():
                 if g26 is None and pid in latest_grade:          # lost 2025-26 season
                     gs, g26 = latest_grade[pid]
                 ti = t + (2026 - gs)                              # projection horizon from his last graded season
-                if mins < 250 or not g26 or g26.get("hybBooker") is None or ti > 4 \
+                m26 = model_map.get((pid, gs)) or {}
+                if mins < 250 or not g26 or m26.get("bookerScore") is None or ti > 4 \
                         or g26.get(f"proj{ti}") is None:
                     continue
                 a0 = g26.get("age")
@@ -1665,34 +1664,33 @@ def main():
                     "projMin": round(mins),
                     "grade": g26[f"proj{t_proj}"], "gradeLetter": g26[f"proj{t_proj}Letter"],
                     "age": g26[f"proj{t_proj}Age"],
-                    "bookerScore": _age_val(g26["hybBooker"], a0, a1),
-                    "bookerOff": _age_val(g26["hybBkOff"], a0, a1),
-                    "bookerDef": _age_val(g26["hybBkDef"], a0, a1),
-                    "bfOff100": _age_val(g26["hybOff"], a0, a1),
-                    "bfDef100": _age_val(g26["hybDef"], a0, a1),
-                    "waaOff": _age_val(g26["hybWaaOff"], a0, a1),
-                    "waaDef": _age_val(g26["hybWaaDef"], a0, a1),
-                    "waa": _age_val(g26["hybWaa"], a0, a1),
-                    "waaModel": _age_val(g26["hybWaa"], a0, a1),
+                    "bookerScore": _age_val(m26.get("bookerScore"), a0, a1),
+                    "bookerOff": _age_val(m26.get("bookerOff"), a0, a1),
+                    "bookerDef": _age_val(m26.get("bookerDef"), a0, a1),
+                    "bfOff100": _age_val(m26.get("waaBayesianOff100"), a0, a1),
+                    "bfDef100": _age_val(m26.get("waaBayesianDef100"), a0, a1),
                     "modelType": "projection", "predictive": True,
                 }
+                # WAA = wins per (BOOKER x minute) x projected minutes x BOOKER, split by O/D
+                row["waa"] = row["waaModel"] = round(kpm * mins * row["bookerScore"], 2)
+                if row["bookerOff"] is not None and row["bookerDef"] is not None:
+                    row["waaOff"] = round(kpm * mins * row["bookerOff"], 2)
+                    row["waaDef"] = round(kpm * mins * row["bookerDef"], 2)
                 # Year-1 rows are BOOKER-PROJ driven (the validated forward model:
                 # DARKO-parity overall, best-in-class on team-changers) rather than
-                # the aging-curve nowcast. Scale-align PROJ (model per-100) to the
-                # hybrid via the player's own hybrid-vs-model gap -- the exact
-                # quantity the trajectory's year-1 point plots -- and re-derive WAA
-                # from projected minutes so the board's rank blend follows.
+                # the aging-curve nowcast. PROJ is on the model per-100 scale; the
+                # player's own score-vs-impact gap (~0 since the blend's retirement)
+                # keeps the two aligned; WAA re-derived from projected minutes.
                 pjv = proj_map.get((pid, 2026)) if PROJ == 2027 else None
                 if pjv is None and PROJ == 2027 and pid in carry_2026:
                     # no 2026 season -> no PROJ features; use the carried rating through
                     # 2026 (built from his earlier seasons), aged one year
                     pjv = carry_2026[pid] + _curve(a1) - _curve(a1 - 1) if a1 is not None else carry_2026[pid]
                 if pjv is not None:
-                    m26 = model_map.get((pid, gs)) or {}
                     anchor = m26.get("waaBayesian100")
                     if anchor is None:
                         anchor = bf_anchor.get((pid, gs))
-                    delta = ((g26["hybBooker"] - anchor)
+                    delta = ((m26["bookerScore"] - anchor)
                              if anchor is not None else 0.0)
                     pb = round(pjv + delta, 2)
                     dv = pb - row["bookerScore"]
