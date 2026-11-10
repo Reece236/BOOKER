@@ -36,6 +36,13 @@ G_PRIOR = 5.0               # games of prior weight on possessions per game
 K_MULT = 1.0                # in-season prior weight multiplier on KMIN (tuned in backtest)
 ERA = True                  # scale prior rates by the league's season-to-date / prior-season rate
 PACE_PRIOR = 10.0           # team-games of prior weight on pace
+# OPPONENT ADJUSTMENT (props_opp_research.py). Per stat, the opponent's allowed rate per
+# possession to date vs the league's, shrunk toward last season's factor (pulled toward 1 by
+# OPP_LAM) with OPP_K player-possessions of prior weight; multiplies the player's rate.
+# Walk-forward test (2025-26 and 2024-25, tuned on first halves, scored on second halves):
+# PRA MAE -0.61% [CI -0.055,-0.024] and -0.40% [-0.039,-0.014]; no stat worse. K/lam = lowest
+# combined first-half PRA MAE across both seasons.
+OPP = (10000.0, 0.5)        # (OPP_K player-possessions, OPP_LAM) or None = off
 
 
 def nb_logpmf(y, mu, k):
@@ -93,7 +100,50 @@ def season_games(data, season, box):
     return box.dropna(subset=["team"])
 
 
-def project_games(data, season, box_to_date, targets, P, ppm, k_mult=None, g_prior=None, era=None, lg_prev=None):
+def opp_prior(data, season):
+    """{(team, stat): allowed-rate factor} for the season before, from box_games (players facing
+    the team: their per-possession counts vs the league's)."""
+    B = pd.read_parquet(CACHE / "box_games.parquet")
+    b = B[B.season == season - 1].copy()
+    if b.empty or (season - 1) not in data.STINTS:
+        return {}
+    b["reb"] = b.oreb + b.dreb
+    b = season_games(data, season - 1, b.rename(columns={"fg3m": "tpm"}))
+    lg = {s: b[s].sum() / b.poss.sum() for s in STATS}
+    g = b.groupby("opp")[STATS + ["poss"]].sum()
+    return {(t, s): float(g.loc[t, s] / g.loc[t, "poss"] / lg[s]) for t in g.index for s in STATS}
+
+
+def _opp_cum(box_to_date):
+    """Cumulative allowed counts / possessions by opponent and date, and league to date."""
+    ob = box_to_date.groupby(["opp", "date"])[STATS + ["poss"]].sum().sort_index()
+    tab = {}
+    for o, g in ob.groupby(level=0):
+        tab[o] = (np.array(g.index.get_level_values(1)), g.cumsum().to_numpy(float))
+    lb = box_to_date.groupby("date")[STATS + ["poss"]].sum().sort_index().cumsum()
+    return tab, (np.array(lb.index), lb.to_numpy(float))
+
+
+def opp_factor(tabs, prev, o, date, k_poss, lam):
+    """Multiplicative factor per stat for facing opponent o on `date` (only games before it)."""
+    tab, (ld, lv) = tabs
+    j = np.searchsorted(ld, date) - 1
+    out = {}
+    lg = None if j < 0 or lv[j, -1] <= 0 else lv[j, :-1] / lv[j, -1]
+    t = tab.get(o)
+    i = -1 if t is None else np.searchsorted(t[0], date) - 1
+    for n, s in enumerate(STATS):
+        fp_ = 1.0 + lam * (prev.get((o, s), 1.0) - 1.0)
+        if lg is None or i < 0 or lg[n] <= 0:
+            out[s] = fp_
+            continue
+        A, Pp = t[1][i, n], t[1][i, -1]
+        out[s] = (A + k_poss * lg[n] * fp_) / (Pp * lg[n] + k_poss * lg[n])
+    return out
+
+
+def project_games(data, season, box_to_date, targets, P, ppm, k_mult=None, g_prior=None, era=None, lg_prev=None,
+                  opp=None, opp_prev=None):
     """mu per (target player-game). box_to_date: all player-games of the season so far (any
     date); for each target only rows with date < target date are used."""
     k_mult = K_MULT if k_mult is None else k_mult
@@ -113,6 +163,11 @@ def project_games(data, season, box_to_date, targets, P, ppm, k_mult=None, g_pri
     # team pace to date (poss per game per team, from the box poss sums / 5 players)
     tg = box_to_date.groupby(["date", "team", "GAME_ID"]).poss.sum().div(5).reset_index().sort_values("date")
     B = box_to_date.sort_values("date")
+    opp = OPP if opp is None else (None if opp == "off" else opp)
+    if opp:
+        tabs = _opp_cum(box_to_date)
+        opp_prev = opp_prior(data, season) if opp_prev is None else opp_prev
+        fcache = {}
     out = []
     by_p = {p: g for p, g in B.groupby("PLAYER_ID")}
     by_t = {t: g for t, g in tg.groupby("team")}
@@ -149,6 +204,12 @@ def project_games(data, season, box_to_date, targets, P, ppm, k_mult=None, g_pri
             kp = KMIN[s] * ppm * k_mult
             C = 0.0 if n == 0 else float(hist[s].sum())
             row[s] = (r0 * kp + C) / (kp + P_to) * poss_g
+        if opp:
+            key = (r.opp, r.date)
+            if key not in fcache:
+                fcache[key] = opp_factor(tabs, opp_prev, r.opp, r.date, opp[0], opp[1])
+            for s in STATS:
+                row[s] *= fcache[key][s]
         row["pra"] = row["pts"] + row["reb"] + row["ast"]
         out.append(row)
     return pd.DataFrame(out)
