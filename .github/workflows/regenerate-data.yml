@@ -163,8 +163,10 @@ jobs:
             exit 0
           fi
           git commit -m "Regenerate data.js (Actions)"
-          # main can move while the ~35-min rebuild runs (code pushes): rebase and retry
-          for i in 1 2 3; do git push origin HEAD:main && break; git pull --rebase origin main; [ "$i" = 3 ] && exit 1; done
+          # main can move while the ~35-min rebuild runs (code pushes, or another rebuild's
+          # data.js): rebase and retry. On a data.js conflict keep THIS run's file (-X theirs =
+          # the commit being replayed), the newest build.
+          for i in 1 2 3; do git push origin HEAD:main && break; git pull --rebase -X theirs origin main; [ "$i" = 3 ] && exit 1; done
           echo "pushed=1" >> "$GITHUB_OUTPUT"
 
       # A push made with GITHUB_TOKEN does NOT trigger other workflows (GitHub's
