@@ -2609,7 +2609,7 @@
         <td>${pc(f.efg)}</td><td>${x(pc(f.xefg))}</td><td>${pc(f.tov)}</td><td>${pc(f.orb)}</td><td>${x(pc(f.xorb))}</td><td>${pc(f.ftr)}</td></tr>`; };
     return `<div class="panel"><div class="table-scroll"><table class="grid gs-line"><thead><tr><th class="col-text"></th>${qh.map((q) => `<th>${q}</th>`).join("")}<th>T</th></tr></thead>
         <tbody>${line("home", g.home)}${line("away", g.away)}</tbody></table></div></div>
-      <div class="panel"><h3 class="panel-title">Four factors <span class="panel-hint">x = expected from shot quality</span></h3>
+      <div class="panel"><h3 class="panel-title">Four factors <span class="panel-hint">x = expected from shot quality and who took the shot</span></h3>
         <div class="table-scroll"><table class="grid gs-ff"><thead><tr><th class="col-text"></th>
           <th title="points">PTS</th><th title="expected points: every shot at its expected make rate, free throws as made">xPTS</th>
           <th title="effective FG%">eFG%</th><th title="expected eFG% from shot location and type">xeFG%</th>
@@ -2649,11 +2649,13 @@
       const rows = b.filter((r) => r[2] === ab && r[4] > 0).sort((x, y) => y[3] - x[3] || y[4] - x[4]);
       const dnp = b.filter((r) => r[2] === ab && r[4] === 0).map((r) => r[1]);
       const tot = (j) => rows.reduce((s, r) => s + r[j], 0);
+      const gsx = shotsOf(g), px = gsx && gsx.pxpts ? gsx.pxpts : null;
+      const xcell = (pid) => px ? `<td class="xg">${px[String(pid)] != null ? (+px[String(pid)]).toFixed(1) : "0.0"}</td>` : "";
       return `<h3 class="sub-head">${tmono(ab)} ${teamName(ab)}</h3><div class="table-scroll"><table class="grid"><thead><tr>
-        <th class="col-text">Player</th><th>MIN</th><th>PTS</th><th>REB</th><th>AST</th><th>STL</th><th>BLK</th><th>3PM</th><th>FG</th><th>FT</th><th>TO</th></tr></thead><tbody>` +
-        rows.map((r) => `<tr class="rl-row" data-pid="${r[0]}"><td class="col-text">${r[1]}${r[3] ? "" : ' <span class="muted">bench</span>'}</td><td>${r[4]}</td><td><b>${r[5]}</b></td>
+        <th class="col-text">Player</th><th>MIN</th><th>PTS</th>${px ? `<th title="expected points: his shots at his own expected make rates (shot location, type, and his shooting by shot type), plus made free throws">xPTS</th>` : ""}<th>REB</th><th>AST</th><th>STL</th><th>BLK</th><th>3PM</th><th>FG</th><th>FT</th><th>TO</th></tr></thead><tbody>` +
+        rows.map((r) => `<tr class="rl-row" data-pid="${r[0]}"><td class="col-text">${r[1]}${r[3] ? "" : ' <span class="muted">bench</span>'}</td><td>${r[4]}</td><td><b>${r[5]}</b></td>${xcell(r[0])}
           <td>${r[6]}</td><td>${r[7]}</td><td>${r[8]}</td><td>${r[9]}</td><td>${r[10]}</td><td>${r[11]}-${r[12]}</td><td>${r[13]}-${r[14]}</td><td>${r[15]}</td></tr>`).join("") +
-        `<tr><td class="col-text"><b>Team</b></td><td></td><td><b>${tot(5)}</b></td><td>${tot(6)}</td><td>${tot(7)}</td><td>${tot(8)}</td><td>${tot(9)}</td><td>${tot(10)}</td>
+        `<tr><td class="col-text"><b>Team</b></td><td></td><td><b>${tot(5)}</b></td>${px ? `<td class="xg">${gsx.xpts[ab === g.home ? "home" : "away"].toFixed(1)}</td>` : ""}<td>${tot(6)}</td><td>${tot(7)}</td><td>${tot(8)}</td><td>${tot(9)}</td><td>${tot(10)}</td>
           <td>${tot(11)}-${tot(12)}</td><td>${tot(13)}-${tot(14)}</td><td>${tot(15)}</td></tr></tbody></table></div>` +
         (dnp.length ? `<p class="result-note">Did not play: ${dnp.join(", ")}</p>` : "");
     };

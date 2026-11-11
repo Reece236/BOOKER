@@ -980,7 +980,7 @@ def build_game_shots(season):
     r3 = lambda v: None if v is None else round(float(v), 3)
     out = {}
     for gid, s in G.items():
-        out[str(gid)] = {"q": s["q"], "pts": s["pts"], "dwin": r3(s["dwin"]),
+        out[str(gid)] = {"q": s["q"], "pts": s["pts"], "dwin": r3(s["dwin"]), "pxpts": s.get("pxpts", {}),
                          "xpts": {k: round(v, 1) for k, v in s["xpts"].items()},
                          "ff": {side: {k: (r3(v) if k != "oreb_n" else v) for k, v in f.items()} for side, f in s["ff"].items()}}
     print(f"game shots: {len(out)} games (xFG / P(OREB) tables from forecast/shot_tables_{season}.json)")

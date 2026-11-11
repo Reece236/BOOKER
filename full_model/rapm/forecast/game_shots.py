@@ -162,6 +162,12 @@ def parse(j):
                                        "q": [int(float(l.get("displayValue", l.get("value", 0)))) for l in c.get("linescores", [])],
                                        "pts": int(float(c.get("score", 0) or 0))}
     shots, fts = [], {"home": [0, 0], "away": [0, 0]}
+    names = {}
+    for t in j.get("boxscore", {}).get("players", []):
+        for st in t.get("statistics", []):
+            for a in st.get("athletes", []):
+                names[str(a["athlete"]["id"])] = a["athlete"]["displayName"]
+    ftm_by = {}
     plays = j.get("plays", [])
     for i, p in enumerate(plays):
         tid = str((p.get("team") or {}).get("id", ""))
@@ -169,9 +175,13 @@ def parse(j):
             continue
         side = teams[tid]["side"]
         pa = p.get("pointsAttempted", 0)
+        part = p.get("participants") or []
+        aid = str(part[0]["athlete"]["id"]) if part else ""
         if pa == 1:
             fts[side][1] += 1
             fts[side][0] += 1 if p.get("scoringPlay") else 0
+            if p.get("scoringPlay") and aid:
+                ftm_by[aid] = ftm_by.get(aid, 0) + 1
             continue
         if pa not in (2, 3):
             continue
@@ -193,7 +203,9 @@ def parse(j):
                 if q.get("shootingPlay") or "turnover" in q.get("type", {}).get("text", "").lower():
                     break
         shots.append({"side": side, "is3": pa == 3, "made": made, "lx": lx, "ly": ly,
-                      "action": p.get("type", {}).get("text", ""), "oreb": reb})
+                      "action": p.get("type", {}).get("text", ""), "oreb": reb, "aid": aid, "name": names.get(aid, aid)})
+    teams["_ftm_by"] = ftm_by
+    teams["_names"] = names
     return teams, shots, fts
 
 
@@ -232,9 +244,15 @@ def recal_factors(season, T):
     return out
 
 
-def summarize(j, T, sims=20000, seed=0, rf=None):
+def summarize(j, T, sims=20000, seed=0, rf=None, pshot=None, pid_of=None):
+    """pshot: optional per-shot xFG (player-specific, in parse() order); else league tables x rf."""
     rz, ro = rf if rf else ({}, 1.0)
     teams, shots, fts = parse(j)
+    ftm_by = teams.pop("_ftm_by", {})
+    fnames = teams.pop("_names", {})
+    if pshot is not None:
+        for sh, p in zip(shots, pshot):
+            sh["p"] = float(p)
     by = {t["side"]: t for t in teams.values()}
     if len(by) != 2 or not shots:
         return None
@@ -245,7 +263,8 @@ def summarize(j, T, sims=20000, seed=0, rf=None):
     for s in ("home", "away"):
         S = [sh for sh in shots if sh["side"] == s]
         k = [keys(sh["lx"], sh["ly"], sh["is3"], sh["action"]) for sh in S]
-        p = np.clip(np.array([prob(T["xfg"], kk) * rz.get(kk[1].split("|")[0], 1.0) for kk in k]), 0.005, 0.995)
+        p = np.clip(np.array([sh["p"] if "p" in sh else prob(T["xfg"], kk) * rz.get(kk[1].split("|")[0], 1.0)
+                              for sh, kk in zip(S, k)]), 0.005, 0.995)
         v = np.array([3 if sh["is3"] else 2 for sh in S])
         xs[s] = (p, v)
         fga = len(S)
@@ -274,6 +293,18 @@ def summarize(j, T, sims=20000, seed=0, rf=None):
         sim[s] = made @ v + fts[s][0]
     out["dwin"] = float(np.mean(sim["home"] > sim["away"]) + 0.5 * np.mean(sim["home"] == sim["away"]))
     out["pts"] = {s: by[s]["pts"] for s in ("home", "away")}
+    # per-player expected points (FGA at xFG + made FTs), keyed by BOOKER player id
+    if pid_of is not None:
+        px_ = {}
+        for s in ("home", "away"):
+            p, v = xs[s]
+            for sh, pp, vv in zip([sh for sh in shots if sh["side"] == s], p, v):
+                k_ = pid_of(sh["aid"], sh["name"])
+                px_[k_] = px_.get(k_, 0.0) + pp * vv
+        for aid, n in ftm_by.items():
+            k_ = pid_of(aid, fnames.get(aid, aid))
+            px_[k_] = px_.get(k_, 0.0) + n
+        out["pxpts"] = {str(k): round(v, 1) for k, v in px_.items()}
     return out
 
 
@@ -288,12 +319,36 @@ def season_games(season):
     if T is None:
         return out
     RF = recal_factors(season, T)
+    # player-specific xFG (forecast.player_xfg): committed prior + walk-forward in-season updates
+    from . import player_xfg as px
+    sys.path.insert(0, str(CACHE.parent / "data_ingest"))
+    import fetch_espn_season as fe
+    idmap = fe.IdMap(season)
+    prior, prm = px.load_prior(season)
+    PS = {}
+    if prior is not None:
+        rows, order = [], []
+        for f in glob.glob(str(CACHE / f"espn_games_{season}" / "*.json")):
+            eid = Path(f).stem
+            if eid not in e2g:
+                continue
+            _, shots, _ = parse(json.loads(Path(f).read_text()))
+            for i, sh in enumerate(shots):
+                rows.append((sh["lx"], sh["ly"], int(sh["is3"]), sh["action"], int(sh["made"]),
+                             idmap(sh["aid"], sh["name"]), e2g[eid], date_of[eid]))
+                order.append((eid, i))
+        if rows:
+            df = px._frame(season, *zip(*rows), T=T["xfg"])
+            pw = px.walk_forward(df, prior, prm["sa"], prm["sd"], use_player=True)
+            for (eid, i), p in zip(order, pw):
+                PS.setdefault(eid, []).append(p)
     for f in glob.glob(str(CACHE / f"espn_games_{season}" / "*.json")):
         eid = Path(f).stem
         if eid not in e2g:
             continue
         try:
-            sm = summarize(json.loads(Path(f).read_text()), T, seed=int(eid) % (2 ** 31), rf=RF.get(date_of.get(eid)))
+            sm = summarize(json.loads(Path(f).read_text()), T, seed=int(eid) % (2 ** 31), rf=RF.get(date_of.get(eid)),
+                           pshot=PS.get(eid), pid_of=idmap)
         except Exception as exc:                      # one bad feed must not kill the export
             print(f"  game_shots: {eid} skipped ({exc})")
             continue
