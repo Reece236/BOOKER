@@ -800,3 +800,8 @@ tr.rl-row:hover{background:#f7f7f7}
 .xl-wrap{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:28px}
 .xl-wrap .sub-head{display:flex; align-items:center; gap:8px; margin-top:6px}
 @media (max-width:900px){ .xl-wrap{grid-template-columns:minmax(0,1fr)} }
+
+/* box score: line score + four factors (expected values muted) */
+.gs-line td,.gs-line th{width:52px}
+.gs-line td:first-child,.gs-ff td:first-child{width:auto}
+.xg{color:var(--muted)}

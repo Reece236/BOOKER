@@ -2592,14 +2592,37 @@
       <div>${done ? `<div class="mh-score">${g.hPts} \u2013 ${g.aPts}</div><div class="mh-sub">Full time${g.type === "P" ? " \u00b7 Playoffs" : ""}</div>`
                   : `<div class="mh-when">${dHuman(g.date)}</div><div class="mh-sub">${seasonLabel(g.season)}${g.type === "P" ? " \u00b7 Playoffs" : ""}</div>`}</div>
       <div class="mh-team" data-t="${g.away}">${tmono(g.away, "xl")}<span>${teamName(g.away)}</span></div>
-    </div>${g.pHome != null ? probBarHtml(g) : ""}</div>`;
+    </div>${g.pHome != null || shotsOf(g) ? probBarHtml(g) : ""}</div>`;
     renderMatchTabs();
   }
+  // post-game shot-quality layer (forecast/game_shots.py): line score, four factors, xPTS, deserved win %
+  const shotsOf = (g) => (g && g.hPts != null && D.gameShots && D.gameShots[String(g.id)]) || null;
+  function gameShotsHtml(g) {
+    const s = shotsOf(g); if (!s) return "";
+    const nq = Math.max(s.q.home.length, s.q.away.length);
+    const qh = Array.from({ length: nq }, (_, i) => i < 4 ? `Q${i + 1}` : nq > 5 ? `OT${i - 3}` : "OT");
+    const line = (side, ab) => `<tr><td class="col-text">${tname(ab)}</td>${s.q[side].map((v) => `<td>${v}</td>`).join("")}<td><b>${s.pts[side]}</b></td></tr>`;
+    const pc = (v) => v == null ? "—" : (100 * v).toFixed(1);
+    const x = (v) => `<span class="xg">${v}</span>`;
+    const ff = (side, ab) => { const f = s.ff[side];
+      return `<tr><td class="col-text">${tname(ab)}</td><td><b>${s.pts[side]}</b></td><td>${x(s.xpts[side].toFixed(1))}</td>
+        <td>${pc(f.efg)}</td><td>${x(pc(f.xefg))}</td><td>${pc(f.tov)}</td><td>${pc(f.orb)}</td><td>${x(pc(f.xorb))}</td><td>${pc(f.ftr)}</td></tr>`; };
+    return `<div class="panel"><div class="table-scroll"><table class="grid gs-line"><thead><tr><th class="col-text"></th>${qh.map((q) => `<th>${q}</th>`).join("")}<th>T</th></tr></thead>
+        <tbody>${line("home", g.home)}${line("away", g.away)}</tbody></table></div></div>
+      <div class="panel"><h3 class="panel-title">Four factors <span class="panel-hint">x = expected from shot quality</span></h3>
+        <div class="table-scroll"><table class="grid gs-ff"><thead><tr><th class="col-text"></th>
+          <th title="points">PTS</th><th title="expected points: every shot at its expected make rate, free throws as made">xPTS</th>
+          <th title="effective FG%">eFG%</th><th title="expected eFG% from shot location and type">xeFG%</th>
+          <th title="turnovers per 100 plays">TOV%</th><th title="offensive rebound % on missed field goals">ORB%</th>
+          <th title="expected ORB% from where the misses were">xORB%</th><th title="free throws made per FGA">FT rate</th></tr></thead>
+          <tbody>${ff("home", g.home)}${ff("away", g.away)}</tbody></table></div></div>`;
+  }
   function probBarHtml(g) {
-    const p = g.pHome;
+    const p = g.pHome, s = shotsOf(g);
+    const bar = (q, lab) => `<div class="probbar"><span class="ph" style="flex:${q}"></span><span class="pa" style="flex:${1 - q}"></span></div>
+      <div class="prob-legend"><span>${g.home} ${(q * 100).toFixed(0)}%</span><span>${lab}</span><span>${g.away} ${((1 - q) * 100).toFixed(0)}%</span></div>`;
     return `<div style="max-width:560px;margin:10px auto 0">
-      <div class="probbar"><span class="ph" style="flex:${p}"></span><span class="pa" style="flex:${1 - p}"></span></div>
-      <div class="prob-legend"><span>${g.home} ${(p * 100).toFixed(0)}%</span><span>model pre-game</span><span>${g.away} ${((1 - p) * 100).toFixed(0)}%</span></div>
+      ${p != null ? bar(p, "model pre-game") : ""}${s && s.dwin != null ? `<div style="margin-top:8px">${bar(s.dwin, "shot quality, post-game")}</div>` : ""}
       ${g.mHome != null ? `<div class="prob-legend" style="margin-top:2px"><span>${g.home} ${(g.mHome * 100).toFixed(0)}%</span><span style="color:var(--muted-2)">market close</span><span>${g.away} ${((1 - g.mHome) * 100).toFixed(0)}%</span></div>` : ""}
     </div>`;
   }
@@ -2634,7 +2657,7 @@
           <td>${tot(11)}-${tot(12)}</td><td>${tot(13)}-${tot(14)}</td><td>${tot(15)}</td></tr></tbody></table></div>` +
         (dnp.length ? `<p class="result-note">Did not play: ${dnp.join(", ")}</p>` : "");
     };
-    return side(g.home) + side(g.away) + `<p class="result-note">Box score: ESPN.</p>`;
+    return gameShotsHtml(g) + side(g.home) + side(g.away) + `<p class="result-note">Box score: ESPN.</p>`;
   }
   function matchRatingsHtml(g) {
     const rs = gameRatings(FM.curGi).slice().sort((a, b) => b[1] - a[1]);

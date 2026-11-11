@@ -968,6 +968,25 @@ def _volume_cols(a, gp):
     return out
 
 
+def build_game_shots(season):
+    """{GAME_ID: {q, ff, xpts, pts, dwin}} for the live season's ESPN games (forecast.game_shots).
+    Compact: rates to 3 decimals, points to 1."""
+    try:
+        from forecast import game_shots as gs
+        G = gs.season_games(season)
+    except Exception as exc:                      # never let this block the export
+        print(f"game shots: skipped ({exc})")
+        return {}
+    r3 = lambda v: None if v is None else round(float(v), 3)
+    out = {}
+    for gid, s in G.items():
+        out[str(gid)] = {"q": s["q"], "pts": s["pts"], "dwin": r3(s["dwin"]),
+                         "xpts": {k: round(v, 1) for k, v in s["xpts"].items()},
+                         "ff": {side: {k: (r3(v) if k != "oreb_n" else v) for k, v in f.items()} for side, f in s["ff"].items()}}
+    print(f"game shots: {len(out)} games (xFG / P(OREB) tables from forecast/shot_tables_{season}.json)")
+    return out
+
+
 def build_expected():
     """Actual vs expected (walk-forward preseason projection) per player-season, 2019-2027
     (forecast/expected.py). Columnar: rows follow `cols`; e_* = expected; src: P = BOOKER-PROJ,
@@ -1784,6 +1803,7 @@ def main():
     recent_games = load_recent_games()
     games, player_games = load_games_and_ratings()
     box = attach_live(players, 2027)          # real 2026-27 box scores + season-so-far blocks
+    game_shots = build_game_shots(2027)       # line scores, four factors, xPTS, deserved win % per game
     movers = build_movers()                   # progression / regression candidates (Explore)
     props = build_props()                     # game-level player prop projections (Explore)
     xva = build_expected()                    # actual vs expected (walk-forward preseason) per player-season
@@ -1809,6 +1829,7 @@ def main():
         "games": games,
         "playerGames": player_games,
         "box": box,
+        "gameShots": game_shots,
         "movers": movers,
         "props": props,
         "xva": xva,
