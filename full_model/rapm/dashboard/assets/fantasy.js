@@ -424,7 +424,7 @@
     const root = $("#fx-root");
     if (!root) return;
     if (!P.length && !init()) { root.innerHTML = `<p class="note">Fantasy projections are not available in this build.</p>`; return; }
-    const tabs = [["setup", "League setup"], ["draft", "Draft"], ["season", "Season"], ["lineup", "Lineup & IR"], ["trades", "Trade finder"],
+    const tabs = [["setup", "League setup"], ["draft", "Draft"], ["season", "Season"], ["lineup", "Lineup & IR"], ["machine", "Trade machine"], ["trades", "Trade finder"],
                   ["teams", "Rosters & moves"], ["data", "Save / load"]];
     fresh();
     const cur = S.view || (S.phase === "setup" ? "setup" : S.phase === "draft" ? "draft" : "season");
@@ -436,7 +436,7 @@
       <div class="controls fx-nav">${tabs.map(([k, t]) =>
       `<button class="link-btn${k === cur ? " on" : ""}" data-fx-view="${k}">${t}</button>`).join(" | ")}
       | <label class="link-btn fx-imp">Import ESPN league<input type="file" class="fx-espn-file" accept=".json,application/json" hidden></label></div><div id="fx-body"></div>`;
-    ({ setup: renderSetup, draft: renderDraft, season: renderSeason, lineup: renderLineup, trades: renderTrades, teams: renderTeams, data: renderData }[cur] || renderSetup)();
+    ({ setup: renderSetup, draft: renderDraft, season: renderSeason, lineup: renderLineup, trades: renderTrades, machine: renderMachine, teams: renderTeams, data: renderData }[cur] || renderSetup)();
   }
 
   function renderSetup() {
@@ -1043,9 +1043,110 @@
     document.querySelectorAll(".fx-load").forEach((b) => (b.onclick = () => {
       const x = list[+b.dataset.j];
       tradeSel = { a: S.my, b: x.t, A: x.A.slice(), B: x.B.slice() };
-      S.view = "teams"; save(); render();
-      const el = $("#fx-trade-sec"); if (el) el.scrollIntoView();
+      S.view = "machine"; save(); render();
     }));
+  }
+
+  /* ------------------------------------------------------------------ trade machine */
+  // Any two teams, any number of players a side. Scored with the trade finder's engine: expected
+  // category wins/week over the next 14 game days (each day's best legal lineup), forced roster
+  // moves (drops over the limit, best free agents into open spots), consensus rankings value.
+  function executeTrade(ta) {
+    if (ta.a === ta.b) { alert("Pick two different teams."); return false; }
+    const nA = active(ta.a).filter((x) => !ta.A.includes(x)).length + ta.B.length, nB = active(ta.b).filter((x) => !ta.B.includes(x)).length + ta.A.length;
+    const drops = [];
+    for (const [t, n] of [[ta.a, nA], [ta.b, nB]]) {
+      if (n <= S.roster) continue;
+      const w = weights(t), pool = active(t).filter((x) => !ta.A.includes(x) && !ta.B.includes(x))
+        .sort((x, y) => FX.zsum(Z[byPid[x]], w) - FX.zsum(Z[byPid[y]], w)).slice(0, n - S.roster);
+      if (t === S.my && !confirm(`${S.names[t]} would have ${n} active players (limit ${S.roster}). Drop ${pool.map(pname).join(", ")}?`)) return false;
+      pool.forEach((pid) => drops.push([t, pid]));
+    }
+    // IR players who are traded arrive on the new team's active roster
+    S.irl[ta.a] = irList(ta.a).filter((x) => !ta.A.includes(x)); S.irl[ta.b] = irList(ta.b).filter((x) => !ta.B.includes(x));
+    S.rosters[ta.a] = S.rosters[ta.a].filter((x) => !ta.A.includes(x)).concat(ta.B);
+    S.rosters[ta.b] = S.rosters[ta.b].filter((x) => !ta.B.includes(x)).concat(ta.A);
+    S.log.push({ type: "trade", a: ta.a, b: ta.b, A: ta.A, B: ta.B, week: S.week });
+    drops.forEach(([t, pid]) => { S.rosters[t] = S.rosters[t].filter((x) => x !== pid); S.log.push({ type: "drop", team: t, pid, week: S.week }); });
+    ta.A = []; ta.B = []; ensureLineups(); save();
+    return true;
+  }
+  function evalTrade(ta) {
+    const X = tradeCtx();
+    const S0 = S.rosters.map((_, t) => settle(active(t), t, X, []));
+    const D0 = S0.map((x, t) => dists(rosterLine(x.r, t, X)));
+    const ba = expWins(ta.a, D0[ta.a], D0), bb = expWins(ta.b, D0[ta.b], D0);
+    const sa = settle(active(ta.a).filter((x) => !ta.A.includes(x)).concat(ta.B), ta.a, X, ta.B);
+    const sb = settle(active(ta.b).filter((x) => !ta.B.includes(x)).concat(ta.A), ta.b, X, ta.A);
+    const ln = D0.slice(); ln[ta.a] = dists(rosterLine(sa.r, ta.a, X)); ln[ta.b] = dists(rosterLine(sb.r, ta.b, X));
+    const ea = expWins(ta.a, ln[ta.a], ln), eb = expWins(ta.b, ln[ta.b], ln);
+    const cz = (pids) => pids.reduce((s_, pid) => s_ + X.cons[byPid[pid]], 0);
+    const extra = (x, b0) => x.add.slice(b0.add.length);
+    const consA = cz(ta.B) - cz(ta.A) - cz(sa.drop) + cz(extra(sa, S0[ta.a]));
+    const consB = cz(ta.A) - cz(ta.B) - cz(sb.drop) + cz(extra(sb, S0[ta.b]));
+    const mv = (x, b0) => { const add = extra(x, b0);
+      return [x.drop.length && `drops ${x.drop.map(pname).join(", ")}`, add.length && `adds FA ${add.map(pname).join(", ")}`].filter(Boolean).join("; "); };
+    return { X, A: { base: ba, after: ea, d: ea.tot - ba.tot, cons: consA, moves: mv(sa, S0[ta.a]) },
+             B: { base: bb, after: eb, d: eb.tot - bb.tot, cons: consB, moves: mv(sb, S0[ta.b]) } };
+  }
+  function renderMachine() {
+    if (!S.rosters) { $("#fx-body").innerHTML = `<p class="note">Finish the draft to use the trade machine.</p>`; return; }
+    ensureLineups();
+    const ta = tradeSel, n = S.rosters.length;
+    if (ta.a >= n) ta.a = S.my;
+    if (ta.b >= n || ta.b === ta.a) ta.b = (ta.a + 1) % n;
+    const X = tradeCtx(), sg = (x, d = 2) => `<span class="${x > 0.005 ? "pos" : x < -0.005 ? "neg" : ""}">${x > 0 ? "+" : ""}${fmt(x, d)}</span>`;
+    const roster = (t, sel, key) => {
+      const ir = irList(t);
+      const rows = S.rosters[t].slice().sort((x, y) => X.cons[byPid[y]] - X.cons[byPid[x]]).map((pid) => {
+        const i = byPid[pid], on = sel.includes(pid);
+        return `<tr class="fx-tm-row${on ? " on" : ""}" data-k="${key}" data-pid="${pid}"><td class="col-text"><b>${esc(P[i].n)}</b>${injTag(pid)}${ir.includes(pid) ? ' <small class="neg">IR</small>' : ""}</td>
+          <td>${fmt(FX.zsum(Z[i], weights(t)), 1)}</td><td>$${fmt(X.cons[i], 0)}</td><td>${on ? "&#10003;" : ""}</td></tr>`; }).join("");
+      return `<div class="table-scroll"><table class="grid fx-tm"><thead><tr><th class="col-text">Player</th><th title="value to this team: need-weighted z">Fit z</th>
+        <th title="consensus rankings value ($, injury-scaled)">Rank $</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    };
+    const teamSel = (id, v) => `<select id="${id}">${S.names.map((nm, t) => `<option value="${t}" ${t === v ? "selected" : ""}>${esc(nm)}${t === S.my ? " (you)" : ""}</option>`).join("")}</select>`;
+    let res = "";
+    if (ta.A.length || ta.B.length) {
+      const R = evalTrade(ta);
+      const card = (t, Rt, gets, sends) => `<div class="ts-kpi fx-tm-card"><div class="k">${esc(S.names[t])}</div>
+        <div class="v">${sg(Rt.d)} <small>cat wins / wk</small></div>
+        <div class="s">${fmt(Rt.base.tot, 2)} &rarr; ${fmt(Rt.after.tot, 2)} expected category wins per week</div>
+        <div class="s">Gets ${gets.map(pname).map(esc).join(", ") || "nothing"} &middot; sends ${sends.map(pname).map(esc).join(", ") || "nothing"}</div>
+        <div class="s">Rankings value ${Rt.cons >= 0 ? "+" : "\u2212"}$${fmt(Math.abs(Rt.cons), 0)}${Rt.moves ? ` &middot; then ${esc(Rt.moves)}` : ""}</div></div>`;
+      // would the other side say yes? the trade finder's rule
+      const yes = (Rt) => Rt.d >= 0.02 ? ["pos", "Likely yes", "they win more categories too"]
+        : Rt.cons >= 2 ? ["", "Maybe", `looks like a win in rankings value (+$${fmt(Rt.cons, 0)}) though their category wins move ${Rt.d > 0 ? "+" : ""}${fmt(Rt.d, 2)}`]
+        : ["neg", "Unlikely", "it costs them category wins and rankings value"];
+      const other = ta.a === S.my ? R.B : ta.b === S.my ? R.A : null, oname = ta.a === S.my ? S.names[ta.b] : S.names[ta.a];
+      const y = other ? yes(other) : null;
+      const verdict = R.A.d > 0.02 && R.B.d > 0.02 ? "Win-win" : R.A.d > R.B.d ? `${S.names[ta.a]} wins the trade` : `${S.names[ta.b]} wins the trade`;
+      const cats = CATS.map((c) => `<tr><td class="col-text">${CAT_LABEL[c]}</td>
+          <td>${fmt(100 * R.A.base.per[c], 0)}% &rarr; ${fmt(100 * R.A.after.per[c], 0)}%</td><td>${sg(100 * (R.A.after.per[c] - R.A.base.per[c]), 0)}</td>
+          <td>${fmt(100 * R.B.base.per[c], 0)}% &rarr; ${fmt(100 * R.B.after.per[c], 0)}%</td><td>${sg(100 * (R.B.after.per[c] - R.B.base.per[c]), 0)}</td></tr>`).join("");
+      res = `<h3 class="sub-head">${esc(verdict)}</h3>
+        ${y ? `<p class="fx-tm-yes"><b class="${y[0]}">${y[1]}</b> ${esc(oname)} accepts: ${esc(y[2])}.</p>` : ""}
+        <div class="ts-kpis ts-kpis-in fx-tm-cards">${card(ta.a, R.A, ta.B, ta.A)}${card(ta.b, R.B, ta.A, ta.B)}</div>
+        <div class="table-scroll"><table class="grid"><thead><tr><th class="col-text">Category</th><th colspan="2">${esc(S.names[ta.a])}: chance to win it / wk</th>
+          <th colspan="2">${esc(S.names[ta.b])}: chance to win it / wk</th></tr></thead><tbody>${cats}</tbody></table></div>
+        <div class="controls"><button class="btn" id="fx-tm-exec">Execute trade</button> <button class="link-btn" id="fx-tm-clear">clear</button></div>`;
+    }
+    $("#fx-body").innerHTML = `
+      <div class="fx-tm-grid">
+        <div><label class="fx-tm-lab">Team A ${teamSel("fx-tm-a", ta.a)}</label>${roster(ta.a, ta.A, "A")}</div>
+        <div><label class="fx-tm-lab">Team B ${teamSel("fx-tm-b", ta.b)}</label>${roster(ta.b, ta.B, "B")}</div>
+      </div>
+      ${res || `<p class="note">Click players on either roster to build a trade.</p>`}`;
+    const re = () => renderMachine();
+    $("#fx-tm-a").onchange = (e) => { ta.a = +e.target.value; ta.A = []; if (ta.b === ta.a) { ta.b = (ta.a + 1) % n; ta.B = []; } re(); };
+    $("#fx-tm-b").onchange = (e) => { ta.b = +e.target.value; ta.B = []; if (ta.b === ta.a) { ta.a = (ta.b + 1) % n; ta.A = []; } re(); };
+    document.querySelectorAll(".fx-tm-row").forEach((tr) => (tr.onclick = () => {
+      const L = tr.dataset.k === "A" ? ta.A : ta.B, pid = +tr.dataset.pid, j = L.indexOf(pid);
+      if (j >= 0) L.splice(j, 1); else L.push(pid);
+      re();
+    }));
+    if ($("#fx-tm-exec")) $("#fx-tm-exec").onclick = () => { if (executeTrade(ta)) re(); };
+    if ($("#fx-tm-clear")) $("#fx-tm-clear").onclick = () => { ta.A = []; ta.B = []; re(); };
   }
 
   /* ------------------------------------------------------------------ rosters, FA, trades */
@@ -1057,27 +1158,6 @@
     const T = R.map((_, t) => tz(t));
     const rank = (c, t) => 1 + T.filter((z) => z[c] > T[t][c]).length;
     const fa = V.avail.slice().sort((a, b) => V.fit[b] - V.fit[a]).slice(0, 40);
-    const ta = tradeSel;
-    const side = (t, sel, id) => `<select id="${id}" multiple size="8" style="min-width:min(220px,100%);max-width:100%">${R[t].map((pid) => {
-      const p = P[byPid[pid]]; return `<option value="${pid}" ${sel.includes(pid) ? "selected" : ""}>${esc(p.n)} (${fmt(FX.zsum(Z[byPid[pid]], weights(null)), 1)})</option>`; }).join("")}</select>`;
-    const delta = (() => {
-      if (!ta.A.length && !ta.B.length) return "";
-      const d = (pids) => { const z = {}; CATS.forEach((c) => (z[c] = pids.reduce((s, pid) => s + Z[byPid[pid]][c], 0))); return z; };
-      const out = d(ta.A), inn = d(ta.B);
-      let cw = null;                       // change in expected category wins/week (trade-finder engine)
-      if (S.rosters && ta.a !== ta.b) {
-        const X = tradeCtx(), D0 = S.rosters.map((_, t) => dists(rosterLine(settle(active(t), t, X, []).r, t, X)));
-        const ra = settle(active(ta.a).filter((x) => !ta.A.includes(x)).concat(ta.B), ta.a, X, ta.B).r;
-        const rb = settle(active(ta.b).filter((x) => !ta.B.includes(x)).concat(ta.A), ta.b, X, ta.A).r;
-        const ln = D0.slice(); ln[ta.a] = dists(rosterLine(ra, ta.a, X)); ln[ta.b] = dists(rosterLine(rb, ta.b, X));
-        cw = [expWins(ta.a, ln[ta.a], ln).tot - expWins(ta.a, D0[ta.a], D0).tot, expWins(ta.b, ln[ta.b], ln).tot - expWins(ta.b, D0[ta.b], D0).tot];
-      }
-      const cwc = (x) => (cw ? `<td class="${x > 0.02 ? "pos" : x < -0.02 ? "neg" : ""}">${x > 0 ? "+" : ""}${fmt(x, 2)}</td>` : "");
-      return `<div class="table-scroll"><table class="grid"><thead><tr><th class="col-text">Change in z</th>${CATS.map((c) => `<th>${CAT_LABEL[c]}</th>`).join("")}<th>Total</th>${cw ? "<th>Exp. cat wins/wk</th>" : ""}</tr></thead><tbody>
-        <tr><td class="col-text">${esc(S.names[ta.a])}</td>${CATS.map((c) => zcell(inn[c] - out[c])).join("")}<td><b>${fmt(FX.zsum(inn, weights(ta.a)) - FX.zsum(out, weights(ta.a)), 2)}</b></td>${cw ? cwc(cw[0]) : ""}</tr>
-        <tr><td class="col-text">${esc(S.names[ta.b])}</td>${CATS.map((c) => zcell(out[c] - inn[c])).join("")}<td><b>${fmt(FX.zsum(out, weights(ta.b)) - FX.zsum(inn, weights(ta.b)), 2)}</b></td>${cw ? cwc(cw[1]) : ""}</tr>
-        </tbody></table></div>`;
-    })();
     $("#fx-body").innerHTML = `
       <h3 class="sub-head">Category strength (sum of player z; rank in league)</h3>
       <div class="table-scroll"><table class="grid"><thead><tr><th class="col-text">Team</th>${CATS.map((c) => `<th>${CAT_LABEL[c]}</th>`).join("")}<th>Players</th></tr></thead><tbody>
@@ -1090,13 +1170,7 @@
       ${S.rosters ? `<h3 class="sub-head">Free agents (best Fit $ for ${esc(S.names[S.rt ?? S.my])})</h3>
       <div class="table-scroll"><table class="grid"><thead><tr>${HEAD}<th></th></tr></thead><tbody>
       ${fa.map((i) => playerRow(i, V, own, `<td><button class="link-btn fx-add" data-pid="${P[i].pid}">add</button></td>`)).join("")}</tbody></table></div>
-      <h3 class="sub-head" id="fx-trade-sec">Trade</h3>
-      <div class="controls"><label>Team A <select id="fx-ta">${R.map((_, t) => `<option value="${t}" ${t === ta.a ? "selected" : ""}>${esc(S.names[t])}</option>`).join("")}</select></label>
-        <label>Team B <select id="fx-tb">${R.map((_, t) => `<option value="${t}" ${t === ta.b ? "selected" : ""}>${esc(S.names[t])}</option>`).join("")}</select></label></div>
-      <div class="controls"><div><small class="muted">${esc(S.names[ta.a])} sends</small><br>${side(ta.a, ta.A, "fx-sa")}</div>
-        <div><small class="muted">${esc(S.names[ta.b])} sends</small><br>${side(ta.b, ta.B, "fx-sb")}</div></div>
-      ${delta}
-      <div class="controls"><button class="btn" id="fx-trade" ${ta.A.length || ta.B.length ? "" : "disabled"}>Execute trade</button></div>` : ""}`;
+      <p class="result-note"><button class="link-btn" id="fx-to-machine">Trade machine &rarr;</button></p>` : ""}`;
     const re = () => renderTeams();
     $("#fx-rt").onchange = (e) => { S.rt = +e.target.value; save(); re(); };
     document.querySelectorAll(".fx-drop").forEach((b) => (b.onclick = () => {
@@ -1108,31 +1182,7 @@
       const bad = irList(t).filter((pid) => !irEligible(pid));
       if (bad.length) { alert(`${bad.map(pname).join(", ")} is on IR but no longer listed OUT. Activate or drop him first.`); return; }
       S.rosters[t].push(+b.dataset.pid); S.log.push({ type: "add", team: t, pid: +b.dataset.pid, week: S.week }); ensureLineups(); save(); re(); }));
-    if ($("#fx-ta")) {
-      $("#fx-ta").onchange = (e) => { ta.a = +e.target.value; ta.A = []; re(); };
-      $("#fx-tb").onchange = (e) => { ta.b = +e.target.value; ta.B = []; re(); };
-      $("#fx-sa").onchange = (e) => { ta.A = Array.from(e.target.selectedOptions).map((o) => +o.value); re(); };
-      $("#fx-sb").onchange = (e) => { ta.B = Array.from(e.target.selectedOptions).map((o) => +o.value); re(); };
-      $("#fx-trade").onclick = () => {
-        if (ta.a === ta.b) { alert("Pick two different teams."); return; }
-        // IR players who are traded arrive on the new team's active roster
-        const nA = active(ta.a).filter((x) => !ta.A.includes(x)).length + ta.B.length, nB = active(ta.b).filter((x) => !ta.B.includes(x)).length + ta.A.length;
-        const drops = [];
-        for (const [t, n, inc] of [[ta.a, nA, ta.B], [ta.b, nB, ta.A]]) {
-          if (n <= S.roster) continue;
-          const w = weights(t), pool = active(t).filter((x) => !ta.A.includes(x) && !ta.B.includes(x))
-            .sort((x, y) => FX.zsum(Z[byPid[x]], w) - FX.zsum(Z[byPid[y]], w)).slice(0, n - S.roster);
-          if (t === S.my && !confirm(`${S.names[t]} would have ${n} active players (limit ${S.roster}). Drop ${pool.map(pname).join(", ")}?`)) return;
-          pool.forEach((pid) => drops.push([t, pid]));
-        }
-        S.irl[ta.a] = irList(ta.a).filter((x) => !ta.A.includes(x)); S.irl[ta.b] = irList(ta.b).filter((x) => !ta.B.includes(x));
-        S.rosters[ta.a] = S.rosters[ta.a].filter((x) => !ta.A.includes(x)).concat(ta.B);
-        S.rosters[ta.b] = S.rosters[ta.b].filter((x) => !ta.B.includes(x)).concat(ta.A);
-        S.log.push({ type: "trade", a: ta.a, b: ta.b, A: ta.A, B: ta.B, week: S.week });
-        drops.forEach(([t, pid]) => { S.rosters[t] = S.rosters[t].filter((x) => x !== pid); S.log.push({ type: "drop", team: t, pid, week: S.week }); });
-        ta.A = []; ta.B = []; ensureLineups(); save(); re();
-      };
-    }
+    if ($("#fx-to-machine")) $("#fx-to-machine").onclick = () => { S.view = "machine"; save(); render(); };
   }
 
   function renderData() {

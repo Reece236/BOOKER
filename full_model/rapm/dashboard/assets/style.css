@@ -805,3 +805,14 @@ tr.rl-row:hover{background:#f7f7f7}
 .gs-line td,.gs-line th{width:52px}
 .gs-line td:first-child,.gs-ff td:first-child{width:auto}
 .xg{color:var(--muted)}
+
+/* fantasy trade machine */
+.fx-tm-grid{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:24px; margin-bottom:14px}
+.fx-tm-lab{display:flex; align-items:center; gap:8px; font-weight:700; margin-bottom:6px}
+.fx-tm-lab select{width:auto}
+.fx-tm-row{cursor:pointer}
+.fx-tm-row.on td{background:rgba(237,113,58,.14)}
+.fx-tm-cards{margin:6px 0 12px}
+.fx-tm-card .v small{font-size:12px; font-weight:400; color:var(--muted)}
+.fx-tm-yes{font-size:14px; margin:4px 0 10px}
+@media (max-width:760px){ .fx-tm-grid{grid-template-columns:minmax(0,1fr)} }
