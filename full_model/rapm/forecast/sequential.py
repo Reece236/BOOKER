@@ -97,6 +97,18 @@ ROOKIE_PRIOR = None
 ROOKIE_SHRINK = 1.0
 ROOKIE_SD = None
 _ROOKIE_CACHE = {}
+# YOUNG-PLAYER PRIOR-MEAN BIAS (docs/preregistrations/2026-11-11-young-player-priors.md; young_prior_check.py,
+# young_tune.py, young_ci.py). Residual = rest-of-season pure RAPM - filter pre-game o+d, 2019-2026:
+# rookies rated too high (-0.6 to -1.0 pts/100), 2nd-year top-10 picks too low (+0.5 to +0.6).
+#   ROOKIE_SHIFT stays 0: lowering the rookie prior fails the rated-player rho criterion alone at both
+#     sizes tested (TEST 2024-26 mid rho -.0075 [-.0131,-.0020] at -3.63; -.0035 [-.0068,-.0002] at
+#     -1.82) -- the HANDOFF 0.10 credit-transfer result again.
+#   SOPH_TOP10_BUMP = +1.37 (2026-11-11): added to the prior mean total of players in their 2nd season
+#     drafted top 10, split by the prior variances. TEST 2024-26 vs 0: LL_pregame -.0006 [-.0011,
+#     -.0002] (3,680 games); rated rho mid +.0000 [-.0055,+.0052], late -.0084 [-.0223,+.0022];
+#     2nd-year top-10 bias +.48 -> +.11 (n=19). Revert = 0.0.
+ROOKIE_SHIFT = 0.0
+SOPH_TOP10_BUMP = 1.37
 ROT_MIN = 0.12     # actives mode: min share-when-playing (~6 min/g) to count as an active
 
 
@@ -266,6 +278,9 @@ def run_season(data, s, rat, proj, repl, verbose=True, avail_model=None, injury_
     v = np.zeros(D)
     pj = _proj_for(s) if PROJ_LAMBDA else {}
     rk = rookie_prior(s, rat, data, repl)
+    # young-player prior-mean corrections (ROOKIE_SHIFT / SOPH_TOP10_BUMP); computed only when on
+    _debut = _debut_season(data) if (ROOKIE_SHIFT or SOPH_TOP10_BUMP) else None
+    _draftp = _draft_picks(data) if SOPH_TOP10_BUMP else {}
     if pj and PROJ_MATCH_SPREAD:
         both = [p for p in pj if p in r1.index]
         if len(both) > 50:
@@ -292,6 +307,12 @@ def run_season(data, s, rat, proj, repl, verbose=True, avail_model=None, injury_
                 delta = PROJ_LAMBDA * (pj[p] - (o + dd))
                 wo = v[i] / (v[i] + v[P + i])
                 o += delta * wo; dd += delta * (1.0 - wo)
+            # 2nd-year top-10 picks rated too low early (young_tune): bump the prior mean total by
+            # SOPH_TOP10_BUMP, split by the prior variances (like the PROJ delta above)
+            if SOPH_TOP10_BUMP and _debut is not None and _debut.get(p) == s - 1 \
+                    and _draftp.get(p, 99) <= 10:
+                wb = v[i] / (v[i] + v[P + i])
+                o += SOPH_TOP10_BUMP * wb; dd += SOPH_TOP10_BUMP * (1.0 - wb)
             m[i], m[P + i] = o, dd
         else:
             # unrated prior: repl/2 per side (old); UNRATED_PRIOR="wf" -> the walk-forward
@@ -301,6 +322,10 @@ def run_season(data, s, rat, proj, repl, verbose=True, avail_model=None, injury_
                 v[i] = v[P + i] = (NEW_SD if ROOKIE_SD is None else ROOKIE_SD) ** 2
                 continue
             m[i] = m[P + i] = (ms.unrated_default(s, rat) if UNRATED_PRIOR == "wf" else repl) / 2.0
+            # true rookies (debut season == s) rated too high early (young_tune): shift the prior
+            # mean total by ROOKIE_SHIFT, split evenly O/D
+            if ROOKIE_SHIFT and _debut is not None and _debut.get(p) == s:
+                m[i] += ROOKIE_SHIFT / 2.0; m[P + i] += ROOKIE_SHIFT / 2.0
             v[i] = v[P + i] = NEW_SD ** 2
     m[2 * P], v[2 * P] = 0.0, MU_SD ** 2
     m[2 * P + 1], v[2 * P + 1] = H_MEAN, H_SD ** 2
