@@ -27,3 +27,12 @@ CI (2000 reps). Also reported: the 50/50 average of SR and NR, and win/loss accu
   not as a measure of who is better. Per-game scores in box scores are descriptive either way.
 
 ---
+
+### 2026-11-12 — Result: SR does not beat NR. SR and RB ship as descriptive stats only.
+2025-26, fit on games before the median date (lambda 1,000 possessions for both, by CV), 618 later
+games scored. Squared error of the predicted home margin per 100 possessions:
+NR 254.9, SR 271.1, 50/50 average 260.8. SR - NR = +16.2 [+9.0, +23.3]; average - NR = +5.8
+[+2.3, +9.4]. Win/loss called correctly: SR 68.4%, NR 68.4%, average 69.3%.
+Reading: removing make luck does not give a better read of team quality than actual results, the
+same lesson as deserved-win. Part of the gap may be scale (SR ratings are more compressed and are
+used without refitting, as frozen); a calibrated version would need its own pre-registration.

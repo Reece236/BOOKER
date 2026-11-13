@@ -479,7 +479,95 @@ def test(season=2026, reps=500):
     return res
 
 
+# ------------------------------------------------------------------ team ratings (no personnel split)
+TL_GRID = [1, 3, 10, 30, 100, 300, 1000, 3000, 10000]
+
+
+def team_games(s):
+    g = s.groupby(["GAME_ID", "team", "opp", "home_off"], as_index=False)[["xpts", "pts", "poss", "orb", "xorb", "nmiss"]].sum()
+    if "date" in s:
+        g["date"] = g.GAME_ID.map(s.drop_duplicates("GAME_ID").set_index("GAME_ID").date)
+    return g
+
+
+def team_fit(g, y, w, lam):
+    teams = sorted(set(g.team) | set(g.opp)); ti = {t: i for i, t in enumerate(teams)}; nt = len(teams)
+    n = len(g)
+    X = np.zeros((n, 2 + 2 * nt)); X[:, 0] = 1; X[:, 1] = np.where(g.home_off.values, 1.0, -1.0)
+    X[np.arange(n), 2 + g.team.map(ti).values] = 1; X[np.arange(n), 2 + nt + g.opp.map(ti).values] = 1
+    pen = np.r_[1e-9, 1e-9, np.full(2 * nt, lam)]
+    b = np.linalg.solve((X * w[:, None]).T @ X + np.diag(pen), (X * w[:, None]).T @ y)
+    return {"mu": b[0], "home": b[1], "off": dict(zip(teams, b[2:2 + nt])), "def": dict(zip(teams, b[2 + nt:]))}
+
+
+def team_pred(m, g):
+    return m["mu"] + m["home"] * np.where(g.home_off.values, 1.0, -1.0) + g.team.map(m["off"]).fillna(0).values + g.opp.map(m["def"]).fillna(0).values
+
+
+def team_cv(g, y, w, folds=5, seed=0):
+    ug = np.unique(g.GAME_ID); fold = dict(zip(ug, np.random.default_rng(seed).integers(0, folds, len(ug))))
+    fi = g.GAME_ID.map(fold).values
+    best = None
+    for lam in TL_GRID:
+        se = 0.0
+        for k in range(folds):
+            tr, te = fi != k, fi == k
+            m = team_fit(g[tr], y[tr], w[tr], lam)
+            se += float(np.sum(w[te] * (y[te] - team_pred(m, g[te])) ** 2))
+        if best is None or se < best[0]:
+            best = (se, lam)
+    return best[1]
+
+
+def ratings(g, kind):
+    y = {"SR": g.xpts / g.poss, "NR": g.pts / g.poss, "RB": (g.orb - g.xorb) / g.nmiss.clip(lower=1)}[kind].values
+    w = (g.nmiss if kind == "RB" else g.poss).values.astype(float)
+    lam = team_cv(g, y, w)
+    return team_fit(g, y, w, lam), lam
+
+
+def test_ratings(season=2026, reps=2000):
+    import json
+    g = team_games(load_seg(season))
+    d = g.date.astype(int).values
+    med = np.median(g.drop_duplicates("GAME_ID").date.astype(int).values)
+    g1, g2 = g[d < med], g[d >= med]
+    M, L = {}, {}
+    for k in ("SR", "NR"):
+        M[k], L[k] = ratings(g1, k)
+    h = g2[g2.home_off].set_index("GAME_ID"); a = g2[~g2.home_off].set_index("GAME_ID").reindex(h.index)
+    ok = a.team.notna(); h, a = h[ok], a[ok]
+    poss = (h.poss + a.poss) / 2
+    actual = 100 * (h.pts - a.pts) / poss
+    def pm(m):
+        r = lambda t: m["off"].get(t, 0) - m["def"].get(t, 0)
+        return 100 * (2 * m["home"] + h.team.map(r) - a.team.map(r))
+    P = {k: pm(M[k]) for k in ("SR", "NR")}
+    P["avg"] = (P["SR"] + P["NR"]) / 2
+    e = {k: ((actual - v) ** 2).values for k, v in P.items()}
+    rng = np.random.default_rng(1); n = len(actual)
+    out = {"lambda": L, "games_test": int(n)}
+    for k in ("SR", "avg"):
+        d_ = e[k] - e["NR"]
+        bs = [d_[ix].mean() for ix in (rng.integers(0, n, n) for _ in range(reps))]
+        out[f"{k}-NR"] = [float(d_.mean()), float(np.percentile(bs, 2.5)), float(np.percentile(bs, 97.5))]
+    for k in P:
+        out[f"mse_{k}"] = float(e[k].mean())
+        out[f"acc_{k}"] = float(np.mean(np.sign(P[k].values) == np.sign(actual.values)))
+    # full-season descriptive ratings (per 100)
+    full = {}
+    for k in ("SR", "NR", "RB"):
+        m, lam = ratings(g, k)
+        full[k] = {"lambda": lam, "off": {str(int(t)): 100 * v for t, v in m["off"].items()}, "def": {str(int(t)): 100 * v for t, v in m["def"].items()}}
+    out["full"] = full
+    (CACHE / f"team_ratings_test_{season}.json").write_text(json.dumps(out, indent=1))
+    print(json.dumps({k: v for k, v in out.items() if k != "full"}, indent=1))
+    return out
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "ratings":
+        test_ratings(); sys.exit()
     if sys.argv[1] == "build":
         build(int(sys.argv[2]))
     elif sys.argv[1] == "test":
