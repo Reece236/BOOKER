@@ -254,8 +254,37 @@
     window.scrollTo({ top: 0 });
   }
   let backView = "leaderboard";        // where the player card's Back button returns to
+  /* ---- URL per page: #/view, #/player/<pid>, #/team/<AB>/<tab>, #/match/<id>/<tab>, #/fantasy/<tab>.
+     Every page change pushes a history entry, so the browser Back button returns to the last page.
+     A child of the current address (#/fantasy -> #/fantasy/draft) replaces instead of stacking. */
+  let ROUTING = false;
+  function nav(h) {
+    if (ROUTING || location.hash === h) return;
+    const cur = location.hash, replace = cur && h.startsWith(cur + "/");
+    try { history[replace ? "replaceState" : "pushState"](null, "", h); } catch (e) { /* file:// */ }
+  }
+  window.bookerNav = nav;
+  function route() {
+    const h = decodeURIComponent(location.hash || "");
+    ROUTING = true;
+    try {
+      if (h.startsWith("#explore=")) { routeView("explore"); return; }
+      const p = h.replace(/^#\/?/, "").split("/").filter(Boolean);
+      if (!p.length) routeView("matches");
+      else if (p[0] === "player") openPlayer(+p[1]);
+      else if (p[0] === "team") { openTeam(p[1]); if (p[2] && p[2] !== TS.tab) { TS.tab = p[2]; renderTeamTab(); } }
+      else if (p[0] === "match") {
+        const gi = FM.games.findIndex((g) => String(g.id) === p[1]);
+        if (gi >= 0) { openMatch(gi); if (p[2] && p[2] !== FM.mtab) { FM.mtab = p[2]; renderMatchTabs(); } } else routeView("matches");
+      } else if (p[0] === "fantasy") { if (p[1] && window.fxSetView) window.fxSetView(p[1]); routeView("fantasy"); }
+      else if ($("#view-" + p[0])) routeView(p[0]);
+      else routeView("matches");
+    } finally { ROUTING = false; }
+  }
+  window.addEventListener("popstate", route);
   function routeView(v) {
     backView = v;
+    nav("#/" + v);
     showView(v);
     if (v === "matches") renderMatches();
     if (v === "standings") renderStandings();
@@ -633,7 +662,7 @@
   /* ===================================================================== *
    *  PLAYER
    * ===================================================================== */
-  $("#player-back").addEventListener("click", () => showView(backView));
+  $("#player-back").addEventListener("click", () => routeView(backView));
   // Bible-grounded one-line scouting read from the DNA style percentiles.
   const AXIS_STRONG = {
     "Shooting": "elite floor-spacer", "Rim / Interior": "interior anchor",
@@ -934,6 +963,7 @@
         },
       },
     });
+    nav("#/player/" + pid);
     showView("player");
   }
 
@@ -2636,6 +2666,7 @@
     if (!tabs.some((t) => t[0] === FM.mtab)) FM.mtab = tabs[0][0];
     $("#fm-match-tabs").innerHTML = tabs.map(([k, l]) =>
       `<button data-mt="${k}" class="${FM.mtab === k ? "on" : ""}">${l}</button>`).join("");
+    nav(`#/match/${g.id}/${FM.mtab}`);
     const body = $("#fm-match-body");
     if (FM.mtab === "ratings") body.innerHTML = matchRatingsHtml(g);
     else if (FM.mtab === "box") body.innerHTML = matchBoxHtml(g);
@@ -3194,6 +3225,7 @@
     const X = tsData(), o = X.T[TS.cur];
     $$("#fm-team-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tt === TS.tab));
     destroy("teamTraj");
+    nav(`#/team/${TS.cur}/${TS.tab}`);
     const body = $("#fm-team-body");
     const f = { overview: tsOverview, schedule: tsSchedule, roster: tsRoster, strengths: tsStrengths, value: tsValue, injuries: tsInjuries }[TS.tab];
     body.innerHTML = f(o, X);
@@ -3802,6 +3834,8 @@
   ensureNameIndex();                 // app-bar search autocomplete from first paint
   renderMatches();
   renderMore();
+  // open whatever page the address names (shared links, reload, Back into the site)
+  window.addEventListener("load", () => { if (location.hash) route(); else try { history.replaceState(null, "", "#/matches"); } catch (e) { /* file:// */ } });
   // site-wide "last updated" stamp (data build time, shown in the reader's time zone)
   (function () {
     const el = $(".ab-tag"); if (!el) return;

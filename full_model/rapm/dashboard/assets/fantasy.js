@@ -428,6 +428,7 @@
                   ["teams", "Rosters & moves"], ["data", "Save / load"]];
     fresh();
     const cur = S.view || (S.phase === "setup" ? "setup" : S.phase === "draft" ? "draft" : "season");
+    if (window.bookerNav && !document.getElementById("view-fantasy").hidden) window.bookerNav("#/fantasy/" + cur);
     const E = S.espn;
     root.innerHTML = `${E ? `<div class="fx-espn"><span><b>ESPN league ${esc(E.name)}</b>, imported ${esc(String(E.fetched).replace("T", " "))}</span>
         <small class="muted">Refresh: run <code>python data_ingest/fetch_espn_league.py ${esc(E.id)}${E.me ? " --me " + esc(E.me) : ""}</code> and import again.</small>
@@ -1270,4 +1271,5 @@
     S.view = b.dataset.fxView; save(); render();
   });
   window.renderFantasy = render;
+  window.fxSetView = (v) => { if (["setup", "draft", "season", "lineup", "machine", "trades", "teams", "data"].includes(v)) { S.view = v; save(); } };
 })();
