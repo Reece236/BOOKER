@@ -984,6 +984,18 @@ def build_game_shots(season):
                          "xpts": {k: round(v, 1) for k, v in s["xpts"].items()},
                          "ff": {side: {k: (r3(v) if k != "oreb_n" else v) for k, v in f.items()} for side, f in s["ff"].items()}}
     print(f"game shots: {len(out)} games (xFG / P(OREB) tables from forecast/shot_tables_{season}.json)")
+    # descriptive opponent-adjusted team shot ratings (docs/preregistrations/2026-11-12-team-shot-ratings.md)
+    teams = {}
+    try:
+        from forecast import team_scheme as tsch
+        teams, per = tsch.live(G, pd.read_csv(CACHE / f"games_{season}.csv"))
+        for gid, v in per.items():
+            if str(gid) in out:
+                out[str(gid)]["sq"] = v
+        print(f"team shot ratings: {len(teams)} teams")
+    except Exception as exc:
+        print(f"team shot ratings: skipped ({exc})")
+    out["_teams"] = teams
     return out
 
 
@@ -1829,6 +1841,7 @@ def main():
         "games": games,
         "playerGames": player_games,
         "box": box,
+        "teamShots": game_shots.pop("_teams", {}),
         "gameShots": game_shots,
         "movers": movers,
         "props": props,

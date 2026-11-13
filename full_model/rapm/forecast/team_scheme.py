@@ -565,6 +565,51 @@ def test_ratings(season=2026, reps=2000):
     return out
 
 
+# ------------------------------------------------------------------ live season (site)
+FT_PCT_2026 = 0.782          # 2025-26 league FT% (non-technical), from _ft_pct(2026)
+LIVE_LAMBDA = 1000           # possessions; the CV choice on 2025-26 (team_ratings_test_2026.json)
+
+
+def live(G, games):
+    """Descriptive, opponent-adjusted team shot ratings for the live season (ESPN games).
+    G: forecast.game_shots.season_games output; games: games_{season}.csv frame.
+    Returns ({team: {so, sd, ro, rd, n}}, {gid: {home: [off, def], away: [off, def]}}), per 100."""
+    meta = games.set_index("GAME_ID")
+    rows = []
+    for gid, sm in G.items():
+        if gid not in meta.index or "raw" not in sm:
+            continue
+        h, a = meta.at[gid, "HOME"], meta.at[gid, "AWAY"]
+        for side, t, o in (("home", h, a), ("away", a, h)):
+            r = sm["raw"][side]
+            if r["tov"] is None:
+                continue
+            poss = r["fga"] + 0.44 * r["fta"] - r["orb"] + r["tov"]
+            rows.append({"GAME_ID": gid, "team": t, "opp": o, "home_off": side == "home", "poss": poss,
+                         "xpts": r["xfgpts"] + FT_PCT_2026 * r["fta"], "orb": r["orb"], "xorb": r["xorb"], "nmiss": r["nreb"]})
+    g = pd.DataFrame(rows)
+    if len(g) < 60:
+        return {}, {}
+    ysr = (g.xpts / g.poss).values; w = g.poss.values.astype(float)
+    m = team_fit(g, ysr, w, LIVE_LAMBDA)
+    yrb = ((g.orb - g.xorb) / g.nmiss.clip(lower=1)).values
+    mr = team_fit(g, yrb, g.nmiss.values.astype(float), LIVE_LAMBDA / 2)
+    teams = {t: {"so": round(100 * m["off"][t], 2), "sd": round(100 * m["def"][t], 2),
+                 "ro": round(100 * mr["off"][t], 2), "rd": round(100 * mr["def"][t], 2),
+                 "n": int((g.team == t).sum())} for t in m["off"]}
+    # per game: shots generated vs what this opponent usually allows (and allowed vs what it usually gets)
+    exp_ = m["mu"] + m["home"] * np.where(g.home_off, 1.0, -1.0)
+    g["off_g"] = 100 * (ysr - (exp_ + g.opp.map(m["def"]).values))
+    g["def_g"] = 100 * (ysr - (exp_ + g.team.map(m["off"]).values))           # from the opponent's view
+    per = {}
+    for r in g.itertuples():
+        side = "home" if r.home_off else "away"
+        per.setdefault(r.GAME_ID, {}).setdefault(side, [None, None])[0] = round(r.off_g, 1)
+        other = "away" if r.home_off else "home"
+        per[r.GAME_ID].setdefault(other, [None, None])[1] = round(r.def_g, 1)
+    return teams, per
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "ratings":
         test_ratings(); sys.exit()

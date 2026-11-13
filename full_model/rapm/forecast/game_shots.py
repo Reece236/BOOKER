@@ -258,7 +258,7 @@ def summarize(j, T, sims=20000, seed=0, rf=None, pshot=None, pid_of=None):
         return None
     ts = _team_stats(j)
     sid = {t["side"]: tid for tid, t in teams.items()}
-    out = {"q": {s: by[s]["q"] for s in ("home", "away")}, "ff": {}, "xpts": {}}
+    out = {"q": {s: by[s]["q"] for s in ("home", "away")}, "ff": {}, "xpts": {}, "raw": {}}
     xs = {}
     for s in ("home", "away"):
         S = [sh for sh in shots if sh["side"] == s]
@@ -285,6 +285,10 @@ def summarize(j, T, sims=20000, seed=0, rf=None, pshot=None, pid_of=None):
             "oreb_n": len(rb),
         }
         out["xpts"][s] = float(np.sum(p * v) + ftm)
+        # raw counts for team shot ratings (forecast.team_scheme.live)
+        out["raw"][s] = {"fga": fga, "fta": fta, "tov": tov, "xfgpts": float(np.sum(p * v)),
+                         "orb": float(sum(sh["oreb"] for sh, _ in rb)), "nreb": len(rb),
+                         "xorb": float(sum(prob(T["oreb"], kk) for _, kk in rb) * ro)}
     rng = np.random.default_rng(seed)
     sim = {}
     for s in ("home", "away"):

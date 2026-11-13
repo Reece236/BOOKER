@@ -2606,7 +2606,7 @@
     const x = (v) => `<span class="xg">${v}</span>`;
     const ff = (side, ab) => { const f = s.ff[side];
       return `<tr><td class="col-text">${tname(ab)}</td><td><b>${s.pts[side]}</b></td><td>${x(s.xpts[side].toFixed(1))}</td>
-        <td>${pc(f.efg)}</td><td>${x(pc(f.xefg))}</td><td>${pc(f.tov)}</td><td>${pc(f.orb)}</td><td>${x(pc(f.xorb))}</td><td>${pc(f.ftr)}</td></tr>`; };
+        <td>${pc(f.efg)}</td><td>${x(pc(f.xefg))}</td><td>${pc(f.tov)}</td><td>${pc(f.orb)}</td><td>${x(pc(f.xorb))}</td><td>${pc(f.ftr)}</td>${s.sq ? `<td>${s.sq[side] && s.sq[side][0] != null ? signed(s.sq[side][0], 1) : "—"}</td>` : ""}</tr>`; };
     return `<div class="panel"><div class="table-scroll"><table class="grid gs-line"><thead><tr><th class="col-text"></th>${qh.map((q) => `<th>${q}</th>`).join("")}<th>T</th></tr></thead>
         <tbody>${line("home", g.home)}${line("away", g.away)}</tbody></table></div></div>
       <div class="panel"><h3 class="panel-title">Four factors <span class="panel-hint">x = expected from shot quality and who took the shot</span></h3>
@@ -2614,7 +2614,7 @@
           <th title="points">PTS</th><th title="expected points: every shot at its expected make rate, free throws as made">xPTS</th>
           <th title="effective FG%">eFG%</th><th title="expected eFG% from shot location and type">xeFG%</th>
           <th title="turnovers per 100 plays">TOV%</th><th title="offensive rebound % on missed field goals">ORB%</th>
-          <th title="expected ORB% from where the misses were">xORB%</th><th title="free throws made per FGA">FT rate</th></tr></thead>
+          <th title="expected ORB% from where the misses were">xORB%</th><th title="free throws made per FGA">FT rate</th>${s.sq ? `<th title="expected points per 100 possessions from its shots and FT trips, vs what this opponent usually allows">Shots vs opp</th>` : ""}</tr></thead>
           <tbody>${ff("home", g.home)}${ff("away", g.away)}</tbody></table></div></div>`;
   }
   function probBarHtml(g) {
@@ -3398,6 +3398,17 @@
     const skills = TS_SKILLS.filter((k) => o.skills[k]);
     const axes = Object.keys(o.axes);
     const bal = `<div id="ts-balance"></div>`;
+    // opponent-adjusted shot quality (descriptive: tested, does not predict results better than net rating)
+    const TSq = D.teamShots || {}, sq = TSq[t];
+    const sqRank = (k, hi) => 1 + Object.values(TSq).filter((z) => hi ? z[k] > sq[k] : z[k] < sq[k]).length;
+    const sqK = (k, lab, hi, sub) => `<div class="ts-kpi"><div class="k">${lab}</div><div class="v">${signed(hi ? sq[k] : -sq[k], 1)} ${rankTag(sqRank(k, hi), Object.keys(TSq).length)}</div><div class="s">${sub}</div></div>`;
+    const sqHtml = sq ? `<div class="panel"><h3 class="panel-title">Shot quality <span class="panel-hint">opponent-adjusted, per 100 vs average</span></h3>
+        <div class="ts-kpis ts-kpis-in">
+          ${sqK("so", "Shots created", true, "expected pts from its shots and FT trips")}
+          ${sqK("sd", "Shots allowed", false, "positive = holds opponents to worse shots")}
+          ${sqK("ro", "Off. rebounding", true, "OREB over expected, per 100 misses")}
+          ${sqK("rd", "Def. rebounding", false, "opp. OREB under expected")}
+        </div><p class="result-note">Describes the shots, not who's better: make luck removed, it predicted results worse than net rating.</p></div>` : "";
     const html = `<div class="panel"><h3 class="panel-title">Offense vs defense <span class="panel-hint">per 100 vs average</span></h3>
         <div class="ts-kpis ts-kpis-in">
           ${od("Offense", o.offPre, o.offNow, R.offPre[t], R.offNow[t], avgO)}
@@ -3406,6 +3417,7 @@
             .map((p) => `${lastName(p.player)} <b class="${p.impactTotal >= 0 ? "pos" : "neg"}">${signed(p.impactTotal * p.minutes / (((D.trade && D.trade.teamBudget) || 19680) / 5), 1)}</b>`).join(" · ")}</div></div>
         </div>
 </div>
+      ${sqHtml}
       <div class="panel-row">
         <div class="panel"><h3 class="panel-title">Skill profile <span class="panel-hint">rank of 30</span></h3>
           ${skills.map((k) => tsBar(o.skills[k].label, o.skills[k].val, R.skill[k][t], n)).join("")}
