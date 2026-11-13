@@ -60,3 +60,27 @@ The scheme idea is falsified for a component if T1 fails (it is noise, not a tea
 (it adds nothing to the players on the floor). Either result is reported here, below the line.
 
 ---
+
+### 2026-11-12 — Result: FAIL (T2) for both outcomes. Nothing ships as "scheme".
+Data: 2025-26, 1,225 games, 99,272 constant-lineup segments, 239k possessions (98.4% of events
+clean 5-on-5); 2024-25 priors from 93,570 segments (99.7% clean). Disclosed fixes made while
+building, before any model fit: events are ordered by game clock (EVENTNUM is not always
+chronological), technical/ejection events do not count as on-floor evidence, and accented or
+duplicate last names in v3 substitutions are resolved by who is off the floor.
+
+| | lambda_p | lambda_t | T1 off r [CI] | T1 def r [CI] | T2 team - players (wtd MSE) [CI] |
+|---|---|---|---|---|---|
+| SG | 3,000 | 300,000 (grid max) | +.564 [+.150, +.614] | +.394 [-.017, +.496] | +5.3e-8 [-3.0e-7, +4.1e-7] |
+| RB | 1,000 | 300,000 (grid max) | +.676 [+.325, +.701] | +.710 [+.280, +.714] | -6.2e-9 [-1.2e-7, +1.1e-7] |
+
+T3 (actual points per possession): -1.4e-7 [-6.4e-7, +3.6e-7]. RB T3 = T2.
+
+Reading: cross-validation drove the team terms to the edge of the grid; fitted team terms have an
+SD of about 0.01 points per 100 possessions, so they change no prediction (T2 = 0 to seven
+decimals). The small team terms are ordered consistently across odd and even games (T1 passes for
+SG-off, RB-off, RB-def), but within a season "scheme" and "personnel" are almost the same
+variable: the same players play for the same team, so the player terms absorb whatever is common
+to a team. Separating them needs player movement across teams, which one season does not supply.
+Bootstrap CIs for T1 sit asymmetrically around the point estimate (resampling games adds noise to
+two 30-team fits); reported as computed.
+Per the rule above, no component is labelled scheme. The grid was not widened after the fact.
