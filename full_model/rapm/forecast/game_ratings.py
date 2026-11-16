@@ -28,6 +28,7 @@ RAPM = HERE.parent
 CACHE = RAPM / "cache"
 OUT = CACHE / "player_game_ratings.csv"
 MIN_POSS_GAME = 10
+EXCLUDE_GARBAGE = True        # Reece's call 2026-11-16, kept despite the G1 result below
 
 
 def build(seasons=tuple(range(2018, 2028))):
@@ -63,11 +64,12 @@ def build(seasons=tuple(range(2018, 2028))):
             except Exception:
                 repl_live = pi.PRIOR_BASE
         rows = {}
-        # garbage time (LI < 0.15 at the stint's start) does not count toward a game rating
+        # Garbage time (LI < 0.15 at the stint's start) is excluded from game ratings as a display choice.
+        # Tested 2026-11-13 (docs/preregistrations/2026-11-13-garbage-time.md, G1): it made game devs predict
+        # the next game worse (+76.7 [+36.2, +131.0]); kept by Reece's decision, recorded there.
         from . import leverage as lev
         st = st.reset_index(drop=True)
-        garb = lev.stints_li(st) < lev.GARBAGE_LI if "HOME_PTS" in st.columns else np.zeros(len(st), bool)
-        print(f"  {s}: garbage-time share of possessions {np.average(garb, weights=st.POSS.clip(lower=0).fillna(0)):.3f}")
+        garb = (lev.stints_li(st) < lev.GARBAGE_LI) if (EXCLUDE_GARBAGE and "HOME_PTS" in st.columns) else np.zeros(len(st), bool)
         for r, gb in zip(st.itertuples(), garb):
             if gb:
                 continue
