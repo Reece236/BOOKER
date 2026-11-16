@@ -2850,12 +2850,15 @@
   function renderStandings() {
     const hasLive = !!standLive();
     if (FM.standMode == null) FM.standMode = hasLive ? "live" : "proj";
+    const hasRounds = !!(D.liveOdds && D.liveOdds.rows && D.liveOdds.rows.length && D.liveOdds.rows[0].pR2 != null);
     const modes = [...(hasLive ? [["live", `${seasonLabel(lastFull + 1)} so far`]] : []),
+                   ...(hasRounds ? [["odds", "Playoff odds"]] : []),
                    ["proj", `${seasonLabel(lastFull + 1)} ${hasLive ? "preseason" : "projected"}`], ["final", `${seasonLabel(lastFull)} final`],
                    ["bracket", "Playoffs"]];
     $("#fm-stand-mode").innerHTML = modes.map(([k, l]) =>
       `<button data-m="${k}" class="${FM.standMode === k ? "on" : ""}">${l}</button>`).join("");
     if (FM.standMode === "bracket") { renderBracket(); return; }
+    if (FM.standMode === "odds") { renderRoundOdds(); return; }
     if (FM.standMode === "live") { renderStandingsLive(); return; }
     const rows = FM.standMode === "proj" ? standProj() : standFinal();
     const conf = (name, filter) => {
@@ -2946,7 +2949,11 @@
     if (pred && !seasons.includes(pred.season)) seasons.push(pred.season);
     if (!seasons.length) { $("#fm-standings").innerHTML = `<p class="result-note">No playoff games in the data window.</p>`; return; }
     if (!FM.brSeason || !seasons.includes(FM.brSeason)) FM.brSeason = seasons[seasons.length - 1];
-    if (pred && FM.brSeason === pred.season) { renderPredBracket(pred, seasons); return; }
+    if (pred && FM.brSeason === pred.season) {
+      const lr = D.liveOdds && D.liveOdds.rows;
+      if (lr && lr.length && lr[0].netPo != null && D.liveOdds.po) { renderLiveBracket(seasons); return; }
+      renderPredBracket(pred, seasons); return;
+    }
     const ser = playoffSeriesData(FM.brSeason);
     const confOf = (s) => CONF_E.has(Object.keys(s.teams)[0]) ? "E" : "W";
     const col = (rnd, cf) => ser.filter((s) => s.rnd === rnd && (rnd === 4 || confOf(s) === cf))
@@ -2994,6 +3001,168 @@
       colHtml("East · " + R_NAMES[0], col(1, "E")) +
       `</div></div>
       <p class="result-note">Favorite advances \u00b7 % = series win probability</p>`;
+  }
+
+  /* ---- Playoff odds by round (538-style), from the daily season simulation --------------------- */
+  const RO = { sort: "pChamp", dir: -1, conf: "all" };
+  function renderRoundOdds() {
+    const L = D.liveOdds, rows = L.rows.slice();
+    const pct = (v) => v == null ? "\u2013" : v >= 0.995 ? ">99%" : v > 0 && v < 0.005 ? "<1%" : v <= 0 ? "\u2014" : Math.round(100 * v) + "%";
+    const cols = [["pPlayin", "Make play-in", "finish 7th\u201310th in the conference"],
+                  ["pPlayoff", "Make playoffs", "top 6, or through the play-in"],
+                  ["pR2", "Conf. semis", "win a first-round series"], ["pCF", "Conf. finals", "reach the conference finals"],
+                  ["pFinals", "Finals", "reach the NBA Finals"], ["pChamp", "Win title", "win the NBA Finals"]];
+    const list = rows.filter((r) => RO.conf === "all" || (RO.conf === "E") === CONF_E.has(r.team));
+    const key = (r) => RO.sort === "team" ? teamName(r.team) : RO.sort === "rec" ? r.projWins : r[RO.sort];
+    list.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * RO.dir || b.projWins - a.projWins; });
+    const th = (k, l, t, cls) => `<th class="${cls || ""} sortable-h${RO.sort === k ? " on" : ""}" data-k="${k}" ${t ? `title="${t}"` : ""}>${l}${RO.sort === k ? (RO.dir < 0 ? " \u25be" : " \u25b4") : ""}</th>`;
+    $("#fm-standings").innerHTML = `<div class="conf-toggle ro-conf">${[["all", "All"], ["W", "West"], ["E", "East"]].map(([k, l]) =>
+        `<button data-c="${k}" class="${RO.conf === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      <div class="table-scroll"><table class="grid ro-table"><thead><tr>
+        ${th("team", "Team", "", "col-text")}<th class="col-text">Conf</th>${th("net", "Net", "model net rating now, per 100")}
+        ${th("rec", "Proj. record", "real record so far + simulated rest of the season")}
+        ${cols.map(([k, l, t]) => th(k, l, t)).join("")}</tr></thead><tbody>
+        ${list.map((r) => `<tr class="clickable" data-t="${r.team}"><td class="col-text">${tmono(r.team)} <b>${teamName(r.team)}</b> <small class="muted">${r.w}\u2013${r.l}</small></td>
+          <td class="col-text">${CONF_E.has(r.team) ? "East" : "West"}</td><td>${signed(r.net, 1)}</td>
+          <td>${Math.round(r.projWins)}\u2013${82 - Math.round(r.projWins)}</td>
+          ${cols.map(([k]) => `<td class="ro-cell" style="${heatCss(r[k])}">${pct(r[k])}</td>`).join("")}</tr>`).join("")}
+      </tbody></table></div>
+      <p class="result-note">From ${(4000).toLocaleString()} simulations of the rest of the season and the postseason, including the play-in \u00b7 as of ${L.date}</p>`;
+    $$(".ro-conf button").forEach((b) => (b.onclick = () => { RO.conf = b.dataset.c; renderRoundOdds(); }));
+    $$(".ro-table th[data-k]").forEach((h) => (h.onclick = () => {
+      const k = h.dataset.k; RO.dir = RO.sort === k ? -RO.dir : (k === "team" ? 1 : -1); RO.sort = k; renderRoundOdds(); }));
+    $$(".ro-table tr[data-t]").forEach((tr) => (tr.onclick = () => openTeam(tr.dataset.t)));
+  }
+
+  /* ---- Interactive projected bracket (538-style): seeds from projected wins; every slot shows who
+     could reach it and how likely; hover a team to trace its path, click a team to advance it. Odds
+     are computed exactly through the bracket with the simulation's own series model. ---- */
+  const BK = { forced: {}, hover: null };
+  const ncdf = (x) => { const t = 1 / (1 + 0.2316419 * Math.abs(x)), d = 0.3989423 * Math.exp(-x * x / 2);
+    const p = d * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274)))); return x > 0 ? 1 - p : p; };
+  function bkModel() {
+    const L = D.liveOdds, P = L.po, R = {}; L.rows.forEach((r) => (R[r.team] = r));
+    const seeds = {};
+    ["W", "E"].forEach((c) => (seeds[c] = L.rows.filter((r) => (c === "E") === CONF_E.has(r.team))
+      .sort((a, b) => b.projWins - a.projWins || b.net - a.net).slice(0, 10).map((r) => r.team)));
+    const seedOf = {}; ["W", "E"].forEach((c) => seeds[c].forEach((t, i) => (seedOf[t] = i + 1)));
+    const K = 41, shocks = [], wts = []; let ws = 0;
+    for (let i = 0; i < K; i++) { const z = -4 + 8 * i / (K - 1); shocks.push(z * P.seriesSd); const w = Math.exp(-z * z / 2); wts.push(w); ws += w; }
+    const sp = (pg) => { const q = 1 - pg; return pg ** 4 * (1 + 4 * q + 10 * q * q + 20 * q * q * q); };
+    const cache = {};
+    const series = (a, b) => {           // P(a beats b), a hosts
+      const k = a + b; if (k in cache) return cache[k];
+      const gap = R[a].netPo - R[b].netPo + P.seriesHca; let s = 0;
+      for (let i = 0; i < K; i++) s += wts[i] * sp(ncdf((gap + shocks[i]) / P.gameSd));
+      return (cache[k] = s / ws);
+    };
+    const game = (h, a) => ncdf((R[h].netPo - R[a].netPo + P.hca) / P.gameSd);
+    const better = (a, b) => (seedOf[a] !== seedOf[b] && CONF_E.has(a) === CONF_E.has(b)) ? seedOf[a] < seedOf[b]
+      : (R[a].projWins > R[b].projWins || (R[a].projWins === R[b].projWins && R[a].net >= R[b].net));
+    return { R, seeds, seedOf, series, game, better };
+  }
+  function bkCompute(M) {
+    const F = BK.forced, S = {}, kids = {};
+    const fix = (id, dist) => {          // apply a forced winner if it is still possible
+      if (F[id] && dist[F[id]] > 1e-9) return { [F[id]]: 1 };
+      if (F[id]) delete F[id];
+      return dist;
+    };
+    const one = (t) => ({ [t]: 1 });
+    const meet = (A, B, kind, fixedHome) => {
+      const out = {};
+      for (const a in A) for (const b in B) {
+        const p = A[a] * B[b]; if (!p) continue;
+        let w;
+        if (kind === "game") w = M.game(a, b);                         // a hosts
+        else w = M.better(a, b) ? M.series(a, b) : 1 - M.series(b, a);
+        out[a] = (out[a] || 0) + p * w; out[b] = (out[b] || 0) + p * (1 - w);
+      }
+      return out;
+    };
+    const loser = (A, B, win) => { const o = {}; for (const t in A) o[t] = A[t] - (win[t] || 0) * (t in A ? 1 : 0);
+      for (const t in B) o[t] = (o[t] || 0) + B[t] - (win[t] || 0) * (t in A ? 0 : 1); return o; };
+    ["W", "E"].forEach((c) => {
+      const s = M.seeds[c];
+      const A7 = one(s[6]), A8 = one(s[7]);
+      const w78 = fix(c + "s7", meet(A7, A8, "game"));
+      const l78 = { [s[6]]: 1 - (w78[s[6]] || 0), [s[7]]: 1 - (w78[s[7]] || 0) };
+      const w910 = fix(c + "pi9", meet(one(s[8]), one(s[9]), "game"));
+      const w8 = fix(c + "s8", meet(l78, w910, "game"));
+      S[c + "s7"] = w78; S[c + "pi9"] = w910; S[c + "s8"] = w8;
+      kids[c + "s7"] = [s[6], s[7]]; kids[c + "pi9"] = [s[8], s[9]]; kids[c + "s8"] = [c + "s7", c + "pi9"];
+      const seedD = [0, 1, 2, 3, 4, 5].map((i) => one(s[i])).concat([w78, w8]);
+      const seedId = [s[0], s[1], s[2], s[3], s[4], s[5], c + "s7", c + "s8"];
+      const PAIRS = [[0, 7], [3, 4], [2, 5], [1, 6]];
+      const r1 = PAIRS.map(([i, j], k) => { const id = c + "r1" + k; kids[id] = [seedId[i], seedId[j]];
+        return (S[id] = fix(id, meet(seedD[i], seedD[j], "series"))); });
+      const r2 = [0, 1].map((k) => { const id = c + "r2" + k; kids[id] = [c + "r1" + (2 * k), c + "r1" + (2 * k + 1)];
+        return (S[id] = fix(id, meet(r1[2 * k], r1[2 * k + 1], "series"))); });
+      kids[c + "cf"] = [c + "r20", c + "r21"];
+      S[c + "cf"] = fix(c + "cf", meet(r2[0], r2[1], "series"));
+    });
+    kids.F = ["Wcf", "Ecf"];
+    S.F = fix("F", meet(S.Wcf, S.Ecf, "series"));
+    return { S, kids };
+  }
+  function bkForce(id, t, kids, S) {     // advance t through slot id and every earlier slot on its path
+    BK.forced[id] = t;
+    if (id.endsWith("s8")) {               // the 8 seed is the 7/8 LOSER or the 9/10 winner
+      const c = id[0], pair = kids[c + "s7"];
+      if (pair.includes(t)) BK.forced[c + "s7"] = pair.find((x) => x !== t);
+      else BK.forced[c + "pi9"] = t;
+      return;
+    }
+    (kids[id] || []).forEach((k) => { if (S[k] && (S[k][t] || 0) > 0) bkForce(k, t, kids, S); });
+  }
+  function renderLiveBracket(seasons) {
+    const M = bkModel(), { S, kids } = bkCompute(M);
+    const slot = (id, label, final) => {
+      const d = Object.entries(S[id]).filter((x) => x[1] > 0.0005).sort((a, b) => b[1] - a[1]);
+      const top = d.slice(0, 3), more = d.length - top.length;
+      return `<div class="bk-slot${final ? " final" : ""}" data-id="${id}"><div class="bk-lab">${label}</div>` +
+        top.map(([t, p]) => `<div class="bk-team${BK.forced[id] === t ? " forced" : ""}" data-t="${t}" data-id="${id}">
+          ${tmono(t)}<span class="bk-ab">${M.seedOf[t] ? `<small>${M.seedOf[t]}</small> ` : ""}${t}</span>
+          <span class="bk-p" style="${heatCss(p)}">${p >= 0.995 ? ">99" : p < 0.01 ? "<1" : Math.round(100 * p)}%</span></div>`).join("") +
+        (more > 0 ? `<div class="bk-more">+${more} more</div>` : "") + `</div>`;
+    };
+    const conf = (c) => ({
+      pi: `<div class="br-col"><div class="br-col-h">Play-in</div>${slot(c + "s7", "7 seed")}${slot(c + "s8", "8 seed")}</div>`,
+      r1: `<div class="br-col"><div class="br-col-h">1st round</div>${["1 v 8", "4 v 5", "3 v 6", "2 v 7"].map((l, k) => slot(c + "r1" + k, l)).join("")}</div>`,
+      r2: `<div class="br-col"><div class="br-col-h">Conf. semis</div>${slot(c + "r20", "")}${slot(c + "r21", "")}</div>`,
+      cf: `<div class="br-col"><div class="br-col-h">${c === "W" ? "West" : "East"} champion</div>${slot(c + "cf", "")}</div>`,
+    });
+    const w = conf("W"), e = conf("E");
+    const nf = Object.keys(BK.forced).length;
+    $("#fm-standings").innerHTML = brSeasonToggle(seasons) +
+      `<p class="result-note bk-note">Seeds as projected today. Hover a team to trace its path; click a team to advance it.
+        ${nf ? `<button class="link-btn" id="bk-reset">reset ${nf} pick${nf > 1 ? "s" : ""}</button>` : ""}</p>
+      <div class="bracket-wrap"><div class="bracket bk${BK.hover ? " hov" : ""}">${w.pi}${w.r1}${w.r2}${w.cf}
+        <div class="br-col bk-fcol"><div class="br-col-h">NBA champion</div>${slot("F", "", true)}</div>
+        ${e.cf}${e.r2}${e.r1}${e.pi}</div></div>
+      <div class="bk-path" id="bk-path">${BK.hover ? bkPath(BK.hover, S, M) : "&nbsp;"}</div>
+      <p class="result-note">Play-in: 7 hosts 8, 9 hosts 10, the 7/8 loser hosts the 9/10 winner for the 8 seed. The Playoff odds table also counts seeding uncertainty.</p>`;
+    const root = $("#fm-standings");
+    if ($("#bk-reset")) $("#bk-reset").onclick = () => { BK.forced = {}; renderLiveBracket(seasons); };
+    root.querySelectorAll(".bk-team").forEach((el) => {
+      el.onmouseenter = () => { BK.hover = el.dataset.t; root.querySelector(".bk").classList.add("hov");
+        root.querySelectorAll(".bk-team").forEach((x) => x.classList.toggle("hl", x.dataset.t === BK.hover));
+        $("#bk-path").innerHTML = bkPath(BK.hover, S, M); };
+      el.onmouseleave = () => { BK.hover = null; root.querySelector(".bk").classList.remove("hov");
+        root.querySelectorAll(".bk-team.hl").forEach((x) => x.classList.remove("hl")); };
+      el.onclick = (ev) => { ev.stopPropagation(); const id = el.dataset.id, t = el.dataset.t;
+        if (BK.forced[id] === t) delete BK.forced[id]; else bkForce(id, t, kids, S);
+        BK.hover = null; renderLiveBracket(seasons); };
+    });
+  }
+  function bkPath(t, S, M) {
+    const c = CONF_E.has(t) ? "E" : "W", sd = M.seedOf[t];
+    const pIn = sd && sd <= 6 ? 1 : (S[c + "s7"][t] || 0) + (S[c + "s8"][t] || 0);
+    const r2 = [0, 1, 2, 3].reduce((s, k) => s + (S[c + "r1" + k][t] || 0), 0);
+    const cf = (S[c + "r20"][t] || 0) + (S[c + "r21"][t] || 0);
+    const f = (x) => x >= 0.995 ? ">99%" : x > 0 && x < 0.005 ? "<1%" : Math.round(100 * x) + "%";
+    return `${tmono(t)} <b>${teamName(t)}</b>${sd ? ` <small class="muted">${sd} seed</small>` : ""} \u00b7 playoffs ${f(pIn)} \u00b7 semis ${f(r2)}
+      \u00b7 conf. finals ${f(cf)} \u00b7 Finals ${f(S[c + "cf"][t] || 0)} \u00b7 title <b>${f(S.F[t] || 0)}</b>`;
   }
 
   /* ---- Teams -------------------------------------------------------------- */

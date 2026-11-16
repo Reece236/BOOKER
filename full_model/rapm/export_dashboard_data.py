@@ -1793,7 +1793,14 @@ def main():
         live_odds = {"date": str(L.date.iloc[0]), "rows": [
             {"team": r.team, "w": int(r.w), "l": int(r.l), "projWins": float(r.proj_wins), "p10": int(r.p10),
              "p90": int(r.p90), "pPlayoff": float(r.p_playoff), "pTop6": float(r.p_top6), "pChamp": float(r.p_champ),
-             "net": float(r.net_now)} for r in L.itertuples()]}
+             "net": float(r.net_now),
+             # play-in aware round odds (forecast.preseason.round_odds); older csvs lack them
+             **({"pPlayin": float(r.p_playin), "pR2": float(r.p_r2), "pCF": float(r.p_cf), "pFinals": float(r.p_finals),
+                 "netPo": float(r.net_po)} if hasattr(r, "p_playin") else {})} for r in L.itertuples()]}
+        # constants for the site's interactive bracket (same as the simulation)
+        from forecast import preseason as _ps, player_impacts as _pi
+        live_odds["po"] = {"seriesSd": _ps.SERIES_SD, "seriesHca": _ps.SERIES_HCA, "hca": _pi.HOME_COURT_ADV,
+                           "gameSd": _pi.GAME_MARGIN_SD}
     # daily history (forecast/live_odds.py carries it forward from the published data.js)
     live_hist = None
     hp = CACHE / "live_odds_history_2027.csv"

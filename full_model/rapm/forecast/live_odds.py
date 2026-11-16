@@ -89,7 +89,9 @@ def simulate_from(season, cutoff, delta_w=DELTA_W, sd_pow=SD_POW, n_sims=N_SIMS,
         for j in range(len(h)):
             wins[hw[:, j], h[j]] += 1
             wins[~hw[:, j], a[j]] += 1
-    p_po = ps.playoff_odds(teams, wins)
+    p_top8 = ps.playoff_odds(teams, wins)          # kept for the backtest (scored on top 8)
+    top7 = ps.top7_adjust(season)
+    ro = ps.round_odds(teams, wins, net_s, top7=top7)
     conf = np.array([pi.CONFERENCE.get(t, "E") for t in teams])
     p6 = np.zeros(len(teams))
     for c in ("E", "W"):
@@ -98,7 +100,7 @@ def simulate_from(season, cutoff, delta_w=DELTA_W, sd_pow=SD_POW, n_sims=N_SIMS,
         top = np.zeros((n_sims, len(cols)), dtype=bool)
         top[np.arange(n_sims)[:, None], order[:, :6]] = True
         p6[cols] = top.mean(axis=0)
-    p_ch = ps.title_odds(teams, wins, net_s, top7=ps.top7_adjust(season))
+    p_po, p_ch = ro["playoff"], ro["champ"]       # play-in aware (2026-11-16)
     gp = wins0 + loss0
     # total wins = banked + simulated remaining (losses implied by games played)
     return pd.DataFrame({"season": season, "date": cutoff, "team": teams, "w": wins0, "l": loss0,
@@ -108,7 +110,11 @@ def simulate_from(season, cutoff, delta_w=DELTA_W, sd_pow=SD_POW, n_sims=N_SIMS,
                          "p_playoff": p_po.round(3), "p_top6": p6.round(3), "p_champ": p_ch.round(4),
                          "pre_p_playoff": [float(pre.p_playoff[t]) for t in teams],
                          "pre_p_champ": [float(pre.p_champ[t]) for t in teams],
-                         "net_now": net.round(2), "gp": gp})
+                         "net_now": net.round(2), "gp": gp, "p_top8": p_top8.round(3),
+                         "p_playin": ro["playin"].round(3), "p_r2": ro["r2"].round(3), "p_cf": ro["cf"].round(3),
+                         "p_finals": ro["finals"].round(4),
+                         # playoff strength for the site's interactive bracket: net now + rotation blend
+                         "net_po": (net + np.array([ps.PLAYOFF_TOP7_W * top7.get(t, 0.0) for t in teams])).round(2)})
 
 
 def _actual_top8(g):
@@ -142,9 +148,9 @@ def backtest(seasons=range(2019, 2027), fracs=(0.25, 0.5, 0.75)):
                 o = o[o.team.isin(made)]
                 y = o.team.map(made).values
                 res.append({"season": s, "frac": f, "dw": dw, "sp": sp,
-                            "brier": float(np.mean((o.p_playoff.values - y) ** 2)),
-                            "logloss": float(-np.mean(y * np.log(o.p_playoff.clip(.005, .995)) +
-                                                      (1 - y) * np.log(1 - o.p_playoff.clip(.005, .995)))),
+                            "brier": float(np.mean((o.p_top8.values - y) ** 2)),
+                            "logloss": float(-np.mean(y * np.log(o.p_top8.clip(.005, .995)) +
+                                                      (1 - y) * np.log(1 - o.p_top8.clip(.005, .995)))),
                             "rmse": float(np.sqrt(np.mean((o.proj_wins.values - o.team.map(w_final).values) ** 2))),
                             "cov80": float(np.mean((o.p10.values <= o.team.map(w_final).values) &
                                                    (o.team.map(w_final).values <= o.p90.values)))})

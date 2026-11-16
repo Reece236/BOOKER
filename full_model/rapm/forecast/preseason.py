@@ -233,6 +233,61 @@ def title_odds(teams, wins, net_s, seed=11, top7=None):
     return champ / n_sims
 
 
+def round_odds(teams, wins, net_s, seed=11, top7=None):
+    """Per-team probabilities of every postseason step, with the NBA play-in:
+    seeds 7-10 by conference wins (tie -> net); 7 hosts 8 (winner = 7 seed), 9 hosts 10, the
+    7/8 loser hosts the 9/10 winner (winner = 8 seed). Play-in games are single games
+    (HOME_COURT_ADV, game margin SD); series as title_odds (SERIES_SD shock, SERIES_HCA,
+    PLAYOFF_TOP7_W rotation blend). Same per-sim net draw as the win totals.
+    Returns {top6, playin, playoff, r2, cf, finals, champ}: arrays over teams."""
+    conf = np.array([pi.CONFERENCE.get(t, "E") for t in teams])
+    n_sims, n = wins.shape
+    rng = np.random.default_rng(seed)
+    sd = pi.GAME_MARGIN_SD
+    BRACKET = [(0, 7), (3, 4), (2, 5), (1, 6)]
+    adj = np.array([PLAYOFF_TOP7_W * (top7 or {}).get(t, 0.0) for t in teams])
+    out = {k: np.zeros(n) for k in ("top6", "playin", "playoff", "r2", "cf", "finals", "champ")}
+
+    def strength(a):
+        return net_s[s, a] + adj[a]
+
+    def game(home, away):                           # single play-in game
+        return home if rng.random() < norm.cdf((strength(home) - strength(away) + pi.HOME_COURT_ADV) / sd) else away
+
+    def play(a, b):                                 # best of 7, a = higher seed
+        shock = rng.normal(0.0, SERIES_SD)
+        pg = norm.cdf((strength(a) - strength(b) + SERIES_HCA + shock) / sd)
+        return a if rng.random() < _series_p(pg) else b
+
+    def hi(x, y):
+        return (x, y) if (wins[s, x], net_s[s, x]) >= (wins[s, y], net_s[s, y]) else (y, x)
+
+    for s in range(n_sims):
+        finalists = []
+        for c in ("E", "W"):
+            cols = np.where(conf == c)[0]
+            if len(cols) < 10:
+                continue
+            order = cols[np.lexsort((-net_s[s, cols], -wins[s, cols]))][:10]
+            out["top6"][order[:6]] += 1
+            out["playin"][order[6:10]] += 1
+            w78 = game(order[6], order[7]); l78 = order[7] if w78 == order[6] else order[6]
+            w910 = game(order[8], order[9])
+            eighth = game(l78, w910)
+            seeds = list(order[:6]) + [w78, eighth]
+            out["playoff"][seeds] += 1
+            r8 = [play(seeds[i], seeds[j]) for i, j in BRACKET]
+            out["r2"][r8] += 1
+            r4 = [play(*hi(r8[0], r8[1])), play(*hi(r8[2], r8[3]))]
+            out["cf"][r4] += 1
+            f = play(*hi(r4[0], r4[1]))
+            out["finals"][f] += 1
+            finalists.append(f)
+        if len(finalists) == 2:
+            out["champ"][play(*hi(finalists[0], finalists[1]))] += 1
+    return {k: v / n_sims for k, v in out.items()}
+
+
 def playoff_odds(teams, wins):
     """P(finish top-8 in conference) per team across simulations."""
     conf = np.array([pi.CONFERENCE.get(t, "E") for t in teams])
