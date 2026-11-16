@@ -2644,7 +2644,7 @@
           <th title="points">PTS</th><th title="expected points: every shot at its expected make rate, free throws as made">xPTS</th>
           <th title="effective FG%">eFG%</th><th title="expected eFG% from shot location and type">xeFG%</th>
           <th title="turnovers per 100 plays">TOV%</th><th title="offensive rebound % on missed field goals">ORB%</th>
-          <th title="expected ORB% from where the misses were">xORB%</th><th title="free throws made per FGA">FT rate</th>${s.sq ? `<th title="expected points per 100 possessions from its shots and FT trips, vs what this opponent usually allows">Shots vs opp</th>` : ""}</tr></thead>
+          <th title="expected ORB% from where the misses were">xORB%</th><th title="free throws made per FGA">FT rate</th>${s.sq ? `<th title="expected points per 100 possessions from its shots and FT trips, vs what this opponent usually allows; garbage time excluded">Shots vs opp</th>` : ""}</tr></thead>
           <tbody>${ff("home", g.home)}${ff("away", g.away)}</tbody></table></div></div>`;
   }
   function probBarHtml(g) {
@@ -2652,7 +2652,7 @@
     const bar = (q, lab) => `<div class="probbar"><span class="ph" style="flex:${q}"></span><span class="pa" style="flex:${1 - q}"></span></div>
       <div class="prob-legend"><span>${g.home} ${(q * 100).toFixed(0)}%</span><span>${lab}</span><span>${g.away} ${((1 - q) * 100).toFixed(0)}%</span></div>`;
     return `<div style="max-width:560px;margin:10px auto 0">
-      ${p != null ? bar(p, "model pre-game") : ""}${s && s.dwin != null ? `<div style="margin-top:8px">${bar(s.dwin, "shot quality, post-game")}</div>` : ""}
+      ${p != null ? bar(p, "model pre-game") : ""}${s && s.dwin != null ? `<div style="margin-top:8px">${bar(s.dwin, "shot quality, post-game (excl. garbage time)")}</div>` : ""}
       ${g.mHome != null ? `<div class="prob-legend" style="margin-top:2px"><span>${g.home} ${(g.mHome * 100).toFixed(0)}%</span><span style="color:var(--muted-2)">market close</span><span>${g.away} ${((1 - g.mHome) * 100).toFixed(0)}%</span></div>` : ""}
     </div>`;
   }
@@ -2708,7 +2708,7 @@
         }).join("") + `</div>`;
     };
     return `<div style="display:flex;gap:12px;flex-wrap:wrap">${side(g.home)}${side(g.away)}</div>
-      <p class="result-note">Lineup impact, 0\u201310 \u00b7 6.6 = average game</p>`;
+      <p class="result-note">Lineup impact, 0\u201310 \u00b7 6.6 = average game \u00b7 garbage time excluded</p>`;
   }
   /* ---- expected stat lines (game previews) -------------------------------------------
    * 1) the props model's game-specific line (forecast/props.py: rates updated every game,
@@ -3434,7 +3434,7 @@
     const TSq = D.teamShots || {}, sq = TSq[t];
     const sqRank = (k, hi) => 1 + Object.values(TSq).filter((z) => hi ? z[k] > sq[k] : z[k] < sq[k]).length;
     const sqK = (k, lab, hi, sub) => `<div class="ts-kpi"><div class="k">${lab}</div><div class="v">${signed(hi ? sq[k] : -sq[k], 1)} ${rankTag(sqRank(k, hi), Object.keys(TSq).length)}</div><div class="s">${sub}</div></div>`;
-    const sqHtml = sq ? `<div class="panel"><h3 class="panel-title">Shot quality <span class="panel-hint">opponent-adjusted, per 100 vs average</span></h3>
+    const sqHtml = sq ? `<div class="panel"><h3 class="panel-title">Shot quality <span class="panel-hint">opponent-adjusted, per 100 vs average, garbage time excluded</span></h3>
         <div class="ts-kpis ts-kpis-in">
           ${sqK("so", "Shots created", true, "expected pts from its shots and FT trips")}
           ${sqK("sd", "Shots allowed", false, "positive = holds opponents to worse shots")}

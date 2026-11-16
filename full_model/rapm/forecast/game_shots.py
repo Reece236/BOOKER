@@ -169,8 +169,29 @@ def parse(j):
                 names[str(a["athlete"]["id"])] = a["athlete"]["displayName"]
     ftm_by = {}
     plays = j.get("plays", [])
+    # garbage time per play: leverage (forecast.leverage) from the score BEFORE the play and the clock
+    from .leverage import li_state, GARBAGE_LI
+    comp_ = {"home": {"ftm": 0, "fta": 0, "tov": 0}, "away": {"ftm": 0, "fta": 0, "tov": 0}}
+    hs = as_ = 0
+    gts = []
+    for p in plays:
+        per = int((p.get("period") or {}).get("number", 1) or 1)
+        cl = str((p.get("clock") or {}).get("displayValue", "0:00"))
+        try:
+            mm, ss = (cl.split(":") + ["0"])[:2] if ":" in cl else ("0", cl)
+            sec = int(mm) * 60 + float(ss)
+        except ValueError:
+            sec = 0.0
+        rem = (4 - per) * 720.0 + sec if per <= 4 else sec
+        gts.append(bool(li_state(hs - as_, rem) < GARBAGE_LI))
+        try:
+            hs, as_ = int(p.get("homeScore", hs)), int(p.get("awayScore", as_))
+        except (TypeError, ValueError):
+            pass
     for i, p in enumerate(plays):
         tid = str((p.get("team") or {}).get("id", ""))
+        if tid in teams and not p.get("shootingPlay") and "turnover" in (p.get("type", {}).get("text", "").lower()) and not gts[i]:
+            comp_[teams[tid]["side"]]["tov"] += 1
         if tid not in teams or not p.get("shootingPlay"):
             continue
         side = teams[tid]["side"]
@@ -182,6 +203,9 @@ def parse(j):
             fts[side][0] += 1 if p.get("scoringPlay") else 0
             if p.get("scoringPlay") and aid:
                 ftm_by[aid] = ftm_by.get(aid, 0) + 1
+            if not gts[i]:
+                comp_[side]["fta"] += 1
+                comp_[side]["ftm"] += 1 if p.get("scoringPlay") else 0
             continue
         if pa not in (2, 3):
             continue
@@ -203,8 +227,10 @@ def parse(j):
                 if q.get("shootingPlay") or "turnover" in q.get("type", {}).get("text", "").lower():
                     break
         shots.append({"side": side, "is3": pa == 3, "made": made, "lx": lx, "ly": ly,
-                      "action": p.get("type", {}).get("text", ""), "oreb": reb, "aid": aid, "name": names.get(aid, aid)})
+                      "action": p.get("type", {}).get("text", ""), "oreb": reb, "aid": aid, "name": names.get(aid, aid),
+                      "gt": gts[i]})
     teams["_ftm_by"] = ftm_by
+    teams["_comp"] = comp_
     teams["_names"] = names
     return teams, shots, fts
 
@@ -249,6 +275,7 @@ def summarize(j, T, sims=20000, seed=0, rf=None, pshot=None, pid_of=None):
     rz, ro = rf if rf else ({}, 1.0)
     teams, shots, fts = parse(j)
     ftm_by = teams.pop("_ftm_by", {})
+    comp_ = teams.pop("_comp", None)
     fnames = teams.pop("_names", {})
     if pshot is not None:
         for sh, p in zip(shots, pshot):
@@ -285,16 +312,24 @@ def summarize(j, T, sims=20000, seed=0, rf=None, pshot=None, pid_of=None):
             "oreb_n": len(rb),
         }
         out["xpts"][s] = float(np.sum(p * v) + ftm)
-        # raw counts for team shot ratings (forecast.team_scheme.live)
-        out["raw"][s] = {"fga": fga, "fta": fta, "tov": tov, "xfgpts": float(np.sum(p * v)),
-                         "orb": float(sum(sh["oreb"] for sh, _ in rb)), "nreb": len(rb),
-                         "xorb": float(sum(prob(T["oreb"], kk) for _, kk in rb) * ro)}
+        # raw counts for team shot ratings (forecast.team_scheme.live): competitive possessions only
+        # (garbage time, leverage < 0.15, excluded)
+        cm = np.array([not sh.get("gt", False) for sh in S], bool)
+        rbc = [(sh, kk) for sh, kk in rb if not sh.get("gt", False)]
+        cs = comp_[s] if comp_ else {"fta": fta, "tov": tov}
+        out["raw"][s] = {"fga": int(cm.sum()), "fta": cs["fta"], "tov": cs["tov"] if comp_ else tov, "xfgpts": float(np.sum((p * v)[cm])),
+                         "orb": float(sum(sh["oreb"] for sh, _ in rbc)), "nreb": len(rbc),
+                         "xorb": float(sum(prob(T["oreb"], kk) for _, kk in rbc) * ro)}
+        xs_c = (p[cm], v[cm])
+        out.setdefault("_simc", {})[s] = xs_c
+    # deserved win %: competitive possessions only (garbage-time shots and free throws left out)
     rng = np.random.default_rng(seed)
     sim = {}
+    simc = out.pop("_simc")
     for s in ("home", "away"):
-        p, v = xs[s]
+        p, v = simc[s]
         made = rng.random((sims, len(p))) < p
-        sim[s] = made @ v + fts[s][0]
+        sim[s] = made @ v + (comp_[s]["ftm"] if comp_ else fts[s][0])
     out["dwin"] = float(np.mean(sim["home"] > sim["away"]) + 0.5 * np.mean(sim["home"] == sim["away"]))
     out["pts"] = {s: by[s]["pts"] for s in ("home", "away")}
     # per-player expected points (FGA at xFG + made FTs), keyed by BOOKER player id

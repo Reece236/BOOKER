@@ -18,6 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 
 
+import numpy as np
 import pandas as pd
 
 from . import player_impacts as pi
@@ -62,7 +63,14 @@ def build(seasons=tuple(range(2018, 2028))):
             except Exception:
                 repl_live = pi.PRIOR_BASE
         rows = {}
-        for r in st.itertuples():
+        # garbage time (LI < 0.15 at the stint's start) does not count toward a game rating
+        from . import leverage as lev
+        st = st.reset_index(drop=True)
+        garb = lev.stints_li(st) < lev.GARBAGE_LI if "HOME_PTS" in st.columns else np.zeros(len(st), bool)
+        print(f"  {s}: garbage-time share of possessions {np.average(garb, weights=st.POSS.clip(lower=0).fillna(0)):.3f}")
+        for r, gb in zip(st.itertuples(), garb):
+            if gb:
+                continue
             try:
                 hl = [int(x) for x in str(r.HOME_LINEUP).split(",")]
                 al = [int(x) for x in str(r.AWAY_LINEUP).split(",")]

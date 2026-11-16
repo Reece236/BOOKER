@@ -119,3 +119,35 @@ def stint_weight(s, kappa, poss, gids=None):
         raise ValueError(f"stint leverage unavailable/misaligned for {s}")
     c = np.clip(1.0 + kappa * (li - 1.0), 0.5, 1.3)
     return c / np.average(c, weights=np.clip(poss, 1e-6, None))
+
+
+# ---------------------------------------------------------------------------
+# Garbage time for per-game DISPLAY numbers (game ratings, shot-quality game scores).
+# Same cut as forecast.replacement_level: LI < 0.15. Descriptive choice; see
+# docs/preregistrations/2026-11-13-garbage-time.md for the follow-up test.
+# ---------------------------------------------------------------------------
+GARBAGE_LI = 0.15
+
+
+def li_state(margin, rem_sec, mu=HCA_WP):
+    """LI from the home margin and seconds of regulation left (OT: seconds left in OT)."""
+    tau = np.maximum(np.asarray(rem_sec, float) / 2880.0, TAU_MIN)
+    sd = SIGMA * np.sqrt(tau)
+    z = (np.asarray(margin, float) + mu * tau) / sd
+    return np.minimum(norm.pdf(z) / sd / LI_SCALE, LI_CAP)
+
+
+def stints_li(st):
+    """LI at the start of each stint for any stints frame in game order (regular season or
+    playoffs): START_SEC if present, else rebuilt from durations. Returns an array aligned to st."""
+    st = st.reset_index(drop=True)
+    if "START_SEC" in st.columns and st.START_SEC.notna().all():
+        start = st.START_SEC.astype(float)
+    else:
+        plen = np.where(st.PERIOD <= 4, 720.0, 300.0)
+        el = st.groupby(["GAME_ID", "PERIOD"]).DURATION_SECONDS.cumsum() - st.DURATION_SECONDS
+        start = pd.Series(np.maximum(plen - el, 1.0))
+    pm = (st.HOME_PTS - st.AWAY_PTS).astype(float).fillna(0.0)
+    margin = pm.groupby(st.GAME_ID).cumsum() - pm
+    rem = np.where(st.PERIOD <= 4, (4 - st.PERIOD) * 720.0 + start, start)
+    return li_state(margin.values, rem)
