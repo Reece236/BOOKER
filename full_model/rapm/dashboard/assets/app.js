@@ -3878,7 +3878,7 @@
       { k: "value", label: "Value", title: "wins above replacement over the window (see Window)", cell: (p) => p.pending ? `<i class="muted">pending</i>` : `${drFmt(p.value)}${p.projShare > 0 ? ` <i class="muted">proj</i>` : ""}` },
       { k: "expected", label: "Expected", title: "what this slot typically produces", cell: (p) => p.expected.toFixed(1) },
       { k: "surplus", label: "Surplus", cell: (p) => p.surplus == null ? "\u2014" : `<b class="${p.surplus > 0 ? "pos" : p.surplus < 0 ? "neg" : ""}">${drFmt(p.surplus)}</b>` },
-      { k: "currentBooker", label: "BOOKER now", cell: (p) => p.currentBooker == null ? "\u2014" : signed(p.currentBooker, 1) },
+      { k: "currentBooker", label: "BOOKER last season", title: "rating in his last completed season", cell: (p) => p.currentBooker == null ? "\u2014" : signed(p.currentBooker, 1) },
       ...(anyLive ? [
         { k: "_lpts", label: "PTS (live)", val: (p) => (L[p.pid] || {})._lpts, cell: (p) => { const r = L[p.pid]; return r ? `${r._lpts.toFixed(1)} <small class="muted">${r._lgp} gp</small>` : "\u2014"; } },
         { k: "_lnow", label: "BOOKER live", val: (p) => (L[p.pid] || {})._lnow, cell: (p) => { const r = L[p.pid]; return r && r._lnow != null ? `<span class="${r._lnow >= 0 ? "pos" : "neg"}">${signed(r._lnow, 1)}</span>` : "\u2014"; } },

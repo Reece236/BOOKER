@@ -1667,6 +1667,27 @@ def main():
         cc = pd.read_csv(cpath)
         carry_2026 = dict(zip(cc[cc.season == 2026].PLAYER_ID.astype(int), cc[cc.season == 2026].impact_total))
     fwd = data.PLAYERS.get(2027)
+    # COVERAGE GAP FIX (2026-11-17): (a) a player whose grade season has no rated row (he played
+    # too little, e.g. Edey 2025-26) projects from his latest rated season instead of being
+    # dropped; (b) a player projected under 250 minutes preseason who is playing now uses his
+    # live minutes pace (box minutes / team games x 82). Only fills rows that were missing.
+    latest_model = {}
+    for (q_, s_), v_ in model_map.items():
+        if s_ <= 2026 and v_ and v_.get("bookerScore") is not None and (q_ not in latest_model or s_ > latest_model[q_][0]):
+            latest_model[q_] = (s_, v_)
+    live_pace = {}
+    try:
+        bx = pd.read_csv(CACHE / "espn_box_2027.csv", usecols=["GAME_ID", "PLAYER_ID", "TEAM", "min"])
+        gm = pd.read_csv(CACHE / "games_2027.csv")
+        gm = gm[gm.HOME_WIN.notna()]
+        tgp = pd.concat([gm.HOME, gm.AWAY]).value_counts().to_dict()
+        for q_, x_ in bx.groupby("PLAYER_ID"):
+            n_ = tgp.get(x_.TEAM.iloc[-1], 0)
+            if n_ >= 10:
+                live_pace[int(q_)] = float(x_["min"].sum()) / n_ * 82.0
+    except Exception as exc:
+        print(f"live minutes pace: skipped ({exc})")
+    n_fill_rating = n_fill_min = 0
     if fwd is not None:
         abbr = dict(zip(data.TEAMS[2027].TEAM_ID, data.TEAMS[2027].ABBR)) if 2027 in data.TEAMS else {}
         yr1 = {}        # pid -> (2027 BOOKER, off, def, age) to chain years 2-3 off the forecast
@@ -1680,6 +1701,13 @@ def main():
                     gs, g26 = latest_grade[pid]
                 ti = t + (2026 - gs)                              # projection horizon from his last graded season
                 m26 = model_map.get((pid, gs)) or {}
+                gap = []
+                if m26.get("bookerScore") is None and pid in latest_model:
+                    m26 = latest_model[pid][1]; gap.append(f"rating from {latest_model[pid][0]}")
+                    if PROJ == 2027: n_fill_rating += 1
+                if mins < 250 and live_pace.get(pid, 0) >= 250:
+                    mins = round(live_pace[pid]); gap.append("minutes at live pace")
+                    if PROJ == 2027: n_fill_min += 1
                 if mins < 250 or not g26 or m26.get("bookerScore") is None or ti > 4 \
                         or g26.get(f"proj{ti}") is None:
                     continue
@@ -1744,10 +1772,13 @@ def main():
                     if d1 is not None: row["bookerDef"] = round(d1 + dv / 2.0, 2)
                     row["waa"] = row["waaModel"] = round(kpm * mins * row["bookerScore"], 2)
                     row["projSource"] = "chained from year-1 forecast"
+                if gap:
+                    row["projSource"] = (row.get("projSource", "aged rating") + "; gap fill: " + ", ".join(gap))
                 nm = cv.norm_name(prow.NAME)
                 lb.attach_contract_fields(row, pos_by_nm, {nm: (a1 or 27.0)}, yos, row["bookerScore"])
                 players.append(row)
 
+    print(f"forward rows gap fill: {n_fill_rating} from an earlier rated season, {n_fill_min} at live minutes pace")
     by_season = {}
     for row in players:
         by_season.setdefault(row["season"], []).append(row)
