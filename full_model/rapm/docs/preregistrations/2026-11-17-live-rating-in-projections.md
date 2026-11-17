@@ -28,3 +28,13 @@ Ship B only if w > 0 AND the pure-RAPM difference has CI lower bound > 0 AND the
 difference is also positive (same sign). Otherwise projections stay as they are.
 
 ---
+
+### 2026-11-17 — Result: FAIL (pure-RAPM CI includes 0). Projections unchanged.
+w = 1.0 chosen on 2021-23 (train mean pure-RAPM rho .400 at w 0 -> .422 at w 1).
+Test 2024-25 (targets 2025-26; ~260 players per season), mid-season cut:
+pure RAPM t+1 rho A .380, B .413, diff +.033 [-.007, +.075];
+real +/- t+1 rho A .302, B .350, diff +.048 [+.010, +.086].
+25% cut: pure +.021 [-.011, +.053]; real +/- +.034 [+.006, +.064].
+Both judges point the same way and real +/- clears, but the primary judge's CI includes 0, so
+the rule says no. Worth re-running when 2026-27 completes (one more test season).
+Script: live_rating_proj_test.py.
