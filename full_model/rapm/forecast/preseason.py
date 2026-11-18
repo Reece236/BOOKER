@@ -238,7 +238,8 @@ def playoff_absences(season, out_names):
     season, or a return date after the regular season). His projected presence goes to the bench
     (players outside the healthy top 7, in proportion to their minutes), which moves the full-roster
     net; the top-7 rotation blend is recomputed without him. Same prior-only ratings and projected
-    shares as top7_adjust. Returns delta_full + PLAYOFF_TOP7_W * (gap_without - gap_with)."""
+    shares as top7_adjust. Returns {abbr: (delta_full, delta_full + PLAYOFF_TOP7_W * (gap_without -
+    gap_with), projected presence removed, player ids)}."""
     if not out_names or not RATINGS.exists():
         return {}
     r1 = pi.ratings_through(season - 1, pd.read_csv(RATINGS))
@@ -265,7 +266,8 @@ def playoff_absences(season, out_names):
             g2.loc[bench, "proj_pres"] *= 1 + miss / g2.loc[bench, "proj_pres"].sum()
         full1 = net(g2, v2)
         gap1 = net(g2.head(7), v2.head(7)) - full1
-        res[ab] = (full1 - full0) + PLAYOFF_TOP7_W * (gap1 - gap0)
+        res[ab] = (full1 - full0, (full1 - full0) + PLAYOFF_TOP7_W * (gap1 - gap0),
+                   miss, g[gone].PLAYER_ID.astype(int).tolist())
     return res
 
 

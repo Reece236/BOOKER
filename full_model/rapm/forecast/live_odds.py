@@ -44,6 +44,47 @@ N_SIMS = 4000
 BINOM_VAR = 82 * 0.235        # mean per-season win variance from game coin flips alone
 
 
+OVERRIDES = pi.CACHE.parent / "forecast" / "injury_overrides.csv"
+
+
+def season_outs(season, g, cutoff):
+    """Names out for the rest of the season: CBS (out_season, or return after the last regular-season
+    date) plus active hand-set overrides. An override expires when CBS's 'updated' stamp for him no
+    longer matches the one recorded, or he has played (box minutes) on/after its as_of date."""
+    names = []
+    ip = CACHE / "injuries_cbs.csv"
+    inj = pd.read_csv(ip) if ip.exists() else pd.DataFrame(columns=["name", "updated", "out_season", "return_date"])
+    last_reg = str(g.DATE.max())
+    names += inj[(inj.out_season == 1) | (inj.return_date.fillna("").astype(str) > last_reg)].name.tolist()
+    if OVERRIDES.exists():
+        bx = CACHE / f"espn_box_{season}.csv"
+        box = pd.read_csv(bx, usecols=["GAME_ID", "NAME", "min"]) if bx.exists() else None
+        gd = dict(zip(g.GAME_ID, g.DATE))
+        for r in pd.read_csv(OVERRIDES).itertuples():
+            cb = inj[inj.name.map(pi.norm_name) == pi.norm_name(r.name)]
+            if len(cb) and str(cb.updated.iloc[0]) != str(r.cbs_updated):
+                print(f"  override expired: {r.name} (CBS updated: {cb.updated.iloc[0]}, {cb.status.iloc[0] if 'status' in cb else ''})"); continue
+            if box is not None:
+                pl = box[(box.NAME.map(pi.norm_name) == pi.norm_name(r.name)) & (box["min"] > 0)]
+                if (pl.GAME_ID.map(gd).fillna("") >= str(r.as_of)).any():
+                    print(f"  override expired: {r.name} played on/after {r.as_of}"); continue
+            print(f"  override: {r.name} out for the season ({r.reason[:60]})")
+            names.append(r.name)
+    return list(dict.fromkeys(names))
+
+
+def _current_share(season, pids, cutoff):
+    """In-season filter's presence share for these players entering `cutoff` (sum)."""
+    p = CACHE / f"seq_players_{season}.parquet"
+    if not p.exists():
+        return 0.0
+    s = pd.read_parquet(p, columns=["date", "PLAYER_ID", "share"])
+    s = s[s.PLAYER_ID.isin(pids)].sort_values("date")
+    nxt = s[s.date >= cutoff].groupby("PLAYER_ID").share.first()
+    prv = s[s.date < cutoff].groupby("PLAYER_ID").share.last()
+    return float(nxt.combine_first(prv).sum())
+
+
 def _inputs(season):
     g = pd.read_csv(CACHE / f"games_{season}.csv")
     g = g[g.SEASON_TYPE.fillna("Regular Season") == "Regular Season"] if "SEASON_TYPE" in g else g
@@ -75,6 +116,20 @@ def simulate_from(season, cutoff, delta_w=DELTA_W, sd_pow=SD_POW, n_sims=N_SIMS,
     first = daily[daily.date == daily.date.min()].set_index("team").net
     now = d[d.date == d.date.max()].set_index("team").net if len(d) else first
     net = np.array([pre.pred_net[t] + delta_w * (now.get(t, first.get(t, 0.0)) - first.get(t, 0.0)) for t in teams])
+    # players who will miss the rest of the season: CBS "out for the season" or back after the regular
+    # season, plus the hand-set list forecast/injury_overrides.csv (live season only, never in the
+    # backtest). Playoffs: they do not count toward playoff strength. Regular season: the part of their
+    # minutes the in-season filter still expects (its current share / the projected share) goes to
+    # the bench, so games already missed are not double-counted.
+    po_delta, out_po = {}, []
+    if g.HOME_WIN.isna().any():
+        out_po = season_outs(season, g, cutoff)
+        for t, (dfull, dpo, pres, pids) in ps.playoff_absences(season, out_po).items():
+            if t not in idx:
+                continue
+            scale = min(1.0, _current_share(season, pids, cutoff) / pres) if pres > 0 else 0.0
+            net[idx[t]] += dfull * scale                   # rest of the regular season (and carried into net_s)
+            po_delta[t] = dpo - dfull * scale              # playoffs: the full absence
     frac_left = len(left) / max(1, len(g))
     sdmap = _pre_net_sd(pre)
     nsd = np.array([sdmap.get(t, 2.8) for t in teams]) * frac_left ** (0.5 * sd_pow)
@@ -91,15 +146,7 @@ def simulate_from(season, cutoff, delta_w=DELTA_W, sd_pow=SD_POW, n_sims=N_SIMS,
             wins[~hw[:, j], a[j]] += 1
     p_top8 = ps.playoff_odds(teams, wins)          # kept for the backtest (scored on top 8)
     top7 = ps.top7_adjust(season)
-    # players who will miss the postseason (CBS: out for the season, or back after the regular
-    # season) do not count toward their team's playoff strength
-    po_delta, out_po = {}, []
-    ip = CACHE / "injuries_cbs.csv"
-    if ip.exists() and g.HOME_WIN.isna().any():          # live season only (never in the backtest)
-        inj = pd.read_csv(ip)
-        last_reg = str(g.DATE.max())
-        out_po = inj[(inj.out_season == 1) | (inj.return_date.fillna("").astype(str) > last_reg)].name.tolist()
-        po_delta = ps.playoff_absences(season, out_po)
+
     pr_ = ps.ms.load(season)
     team_of = dict(zip(pr_.name.map(pi.norm_name), pr_.team))
     ro = ps.round_odds(teams, wins, net_s, top7=top7, po_delta=po_delta)
