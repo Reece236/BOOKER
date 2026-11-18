@@ -91,7 +91,18 @@ def simulate_from(season, cutoff, delta_w=DELTA_W, sd_pow=SD_POW, n_sims=N_SIMS,
             wins[~hw[:, j], a[j]] += 1
     p_top8 = ps.playoff_odds(teams, wins)          # kept for the backtest (scored on top 8)
     top7 = ps.top7_adjust(season)
-    ro = ps.round_odds(teams, wins, net_s, top7=top7)
+    # players who will miss the postseason (CBS: out for the season, or back after the regular
+    # season) do not count toward their team's playoff strength
+    po_delta, out_po = {}, []
+    ip = CACHE / "injuries_cbs.csv"
+    if ip.exists() and g.HOME_WIN.isna().any():          # live season only (never in the backtest)
+        inj = pd.read_csv(ip)
+        last_reg = str(g.DATE.max())
+        out_po = inj[(inj.out_season == 1) | (inj.return_date.fillna("").astype(str) > last_reg)].name.tolist()
+        po_delta = ps.playoff_absences(season, out_po)
+    pr_ = ps.ms.load(season)
+    team_of = dict(zip(pr_.name.map(pi.norm_name), pr_.team))
+    ro = ps.round_odds(teams, wins, net_s, top7=top7, po_delta=po_delta)
     conf = np.array([pi.CONFERENCE.get(t, "E") for t in teams])
     p6 = np.zeros(len(teams))
     for c in ("E", "W"):
@@ -114,7 +125,9 @@ def simulate_from(season, cutoff, delta_w=DELTA_W, sd_pow=SD_POW, n_sims=N_SIMS,
                          "p_playin": ro["playin"].round(3), "p_r2": ro["r2"].round(3), "p_cf": ro["cf"].round(3),
                          "p_finals": ro["finals"].round(4),
                          # playoff strength for the site's interactive bracket: net now + rotation blend
-                         "net_po": (net + np.array([ps.PLAYOFF_TOP7_W * top7.get(t, 0.0) for t in teams])).round(2)})
+                         "net_po": (net + np.array([ps.PLAYOFF_TOP7_W * top7.get(t, 0.0) + po_delta.get(t, 0.0)
+                                                    for t in teams])).round(2),
+                         "po_out": [", ".join(n for n in out_po if team_of.get(pi.norm_name(n)) == t) for t in teams]})
 
 
 def _actual_top8(g):

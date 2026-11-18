@@ -233,7 +233,43 @@ def title_odds(teams, wins, net_s, seed=11, top7=None):
     return champ / n_sims
 
 
-def round_odds(teams, wins, net_s, seed=11, top7=None):
+def playoff_absences(season, out_names):
+    """{abbr: playoff-strength change} for players who will miss the postseason (CBS: out for the
+    season, or a return date after the regular season). His projected presence goes to the bench
+    (players outside the healthy top 7, in proportion to their minutes), which moves the full-roster
+    net; the top-7 rotation blend is recomputed without him. Same prior-only ratings and projected
+    shares as top7_adjust. Returns delta_full + PLAYOFF_TOP7_W * (gap_without - gap_with)."""
+    if not out_names or not RATINGS.exists():
+        return {}
+    r1 = pi.ratings_through(season - 1, pd.read_csv(RATINGS))
+    imp = dict(zip(r1.PLAYER_ID, r1.impact_total))
+    proj = ms.load(season)
+    ud = ms.unrated_default(season)
+    out = {pi.norm_name(n) for n in out_names}
+    res = {}
+    for ab, g in proj.groupby("team"):
+        g = g.sort_values("proj_pres", ascending=False)
+        gone = g.name.map(pi.norm_name).isin(out)
+        if not gone.any():
+            continue
+        v = g.PLAYER_ID.map(lambda p: imp.get(int(p), ud))
+
+        def net(gg, vv):
+            tm = gg.proj_pres.sum()
+            return float((vv * gg.proj_pres * (5.0 / tm)).sum()) if tm > 0 else 0.0
+        full0, gap0 = net(g, v), net(g.head(7), v.head(7)) - net(g, v)
+        g2, v2 = g[~gone].copy(), v[~gone]
+        bench = g2.index[7:]
+        miss = float(g[gone].proj_pres.sum())
+        if len(bench) and g2.loc[bench, "proj_pres"].sum() > 0:
+            g2.loc[bench, "proj_pres"] *= 1 + miss / g2.loc[bench, "proj_pres"].sum()
+        full1 = net(g2, v2)
+        gap1 = net(g2.head(7), v2.head(7)) - full1
+        res[ab] = (full1 - full0) + PLAYOFF_TOP7_W * (gap1 - gap0)
+    return res
+
+
+def round_odds(teams, wins, net_s, seed=11, top7=None, po_delta=None):
     """Per-team probabilities of every postseason step, with the NBA play-in:
     seeds 7-10 by conference wins (tie -> net); 7 hosts 8 (winner = 7 seed), 9 hosts 10, the
     7/8 loser hosts the 9/10 winner (winner = 8 seed). Play-in games are single games
@@ -245,7 +281,7 @@ def round_odds(teams, wins, net_s, seed=11, top7=None):
     rng = np.random.default_rng(seed)
     sd = pi.GAME_MARGIN_SD
     BRACKET = [(0, 7), (3, 4), (2, 5), (1, 6)]
-    adj = np.array([PLAYOFF_TOP7_W * (top7 or {}).get(t, 0.0) for t in teams])
+    adj = np.array([PLAYOFF_TOP7_W * (top7 or {}).get(t, 0.0) + (po_delta or {}).get(t, 0.0) for t in teams])
     out = {k: np.zeros(n) for k in ("top6", "playin", "playoff", "r2", "cf", "finals", "champ")}
 
     def strength(a):
