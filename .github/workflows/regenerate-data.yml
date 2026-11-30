@@ -134,6 +134,8 @@ jobs:
           python -m forecast.inseason
           python -m forecast.live_odds 2027      # daily playoff / title odds from the real standings
           python -m forecast.fantasy_proj
+          # luck-adjusted WOWY on/off + teammate pairs (WOWY page); non-fatal
+          python -m forecast.wowy 2027 || echo "::warning::forecast.wowy failed; keeping the previous WOWY file"
           # next-7-day prop projections (Explore page); non-fatal so one bad day keeps the refresh
           python -m forecast.props || echo "::warning::forecast.props failed; keeping the cached props"
 
@@ -157,7 +159,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add full_model/rapm/dashboard/data/data.js
+          git add full_model/rapm/dashboard/data/data.js full_model/rapm/dashboard/data/wowy
           if git diff --cached --quiet; then
             echo "data.js unchanged - nothing to commit"
             exit 0

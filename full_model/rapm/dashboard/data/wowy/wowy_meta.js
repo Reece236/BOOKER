@@ -1,0 +1,1 @@
+window.BOOKER_WOWY_META={"validation":{"n":2540,"min_poss":1500,"raw_to_next_raw":0.338,"adj_to_next_adj":0.401,"raw_to_next_raw_target":"how well this season's raw on/off predicts next season's raw on/off","adj_to_next_raw":0.37,"sd_raw":5.61,"sd_adj":4.79,"seasons":[2015,2027]},"seasons":[2015,2016,2017,2018,2019,2020,2021,2022,2023,2024,2025,2026,2027],"k3":500.0,"kft":100.0};

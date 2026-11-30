@@ -299,6 +299,7 @@
     if (v === "draft") renderDraft();
     if (v === "fantasy" && window.renderFantasy) window.renderFantasy();
     if (v === "explore" && window.renderExplore) window.renderExplore();
+    if (v === "wowy" && window.renderWowy) window.renderWowy();
     if (v === "matchups") renderMatchup();
     if (v === "diagnostics") renderDiagnostics();
     if (v === "method") renderMethod();
@@ -3964,6 +3965,7 @@
     ["draft", "Draft", "Draft classes and team / GM drafting skill"],
     ["fantasy", "Fantasy", "H2H category league: auction or snake draft, matchups, moves"],
     ["explore", "Explore", "Custom charts, progression / regression candidates, player props"],
+    ["wowy", "WOWY", "Luck-adjusted on/off, teammate with-or-without splits, graphic builder"],
     ["matchups", "Matchups", "Team vs team skill comparison"],
     ["gameodds", "Game Odds", "Model vs market: log-loss, calibration, ROI"],
     ["diagnostics", "Diagnostics", "Calibration and model health"],
