@@ -49,7 +49,7 @@ K3, KFT = 500.0, 100.0
 LIVE = 2027
 MISSING_Q = -1.5                 # BOOKER for an unrated player (deep bench / two-way)
 VALS = ["poss", "pf", "pa", "l3f", "l3a", "l2f", "l2a", "lftf", "lfta",
-        "a3f", "m3f", "x3f", "a3a", "m3a", "x3a", "qf", "qa"]
+        "a3f", "m3f", "x3f", "a3a", "m3a", "x3a", "qf", "qa", "hm"]
 KEY = ["GAME_ID", "PERIOD", "H", "A"]
 
 
@@ -316,7 +316,7 @@ def build_season(season, stints, shots, X, names, team_of_game, R):
                              "lftf": S[f"lft_{m}"], "lfta": S[f"lft_{o}"],
                              "a3f": S[f"a3_{m}"], "m3f": S[f"m3_{m}"], "x3f": S[f"x3_{m}"],
                              "a3a": S[f"a3_{o}"], "m3a": S[f"m3_{o}"], "x3a": S[f"x3_{o}"],
-                             "qf": S[f"q{me}"], "qa": S[f"q{op}"]})
+                             "qf": S[f"q{me}"], "qa": S[f"q{op}"], "hm": S.POSS * (1.0 if me == "H" else -1.0)})
     L = pd.concat([side("H", "A", home_t), side("A", "H", away_t)], ignore_index=True)
     L = L[L.team != "?"]
     L = L.groupby(["team", "five", "garb"], sort=False)[VALS].sum().reset_index()
@@ -331,12 +331,89 @@ def build_season(season, stints, shots, X, names, team_of_game, R):
     pl_names = {str(p): names.get(p, str(p)) for t in teams.values() for p in t["roster"]}
     rat = {str(p): round(R[p], 2) for t in teams.values() for p in t["roster"] if p in R}
     has_x = bool(shots[shots.kind != "FT"].xfg.notna().mean() > 0.5)
+    cal = calibrate(teams)
     return {"season": season, "asOf": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "vals": VALS, "xfg": has_x, "ftLuck": "FT" in X,
             "lg3": round(float(lg3), 4) if np.isfinite(lg3) else None,
             "lgFT": round(float(lgft), 4) if np.isfinite(lgft) else None,
             "garbShare": round(float(stints.POSS[garb].sum() / stints.POSS.sum()), 4),
-            "names": pl_names, "booker": rat, "teams": teams}
+            "names": pl_names, "booker": rat, "cal": cal, "teams": teams}
+
+
+# ---------------------------------------------------------------- synergy: calibrated 10-player expectation
+def _rows(teams, comp=True):
+    """Competitive lineup rows across the league -> (team, matrix of vals, five-index array)."""
+    for t, d in teams.items():
+        r = np.array([x for x in d["lineups"] if not (comp and x[5])], float)
+        if len(r):
+            yield t, d, r
+
+
+def _adj_margin(V):
+    i = {k: j for j, k in enumerate(VALS)}
+    return (V[:, i["pf"]] - V[:, i["l3f"]] - V[:, i["lftf"]]) - (V[:, i["pa"]] - V[:, i["l3a"]] - V[:, i["lfta"]])
+
+
+def calibrate(teams):
+    """Expected margin of a lineup row = k x (talent own - opp) + h x home share, fit by possession-weighted
+    least squares on competitive luck-adjusted margins (BOOKER ratings are shrunk, so k is not 1).
+    Also the noise constant c (var of a row's net /100 ~ tau2 + c/poss) and the true spread of
+    lineup and pair synergy (method of moments), used to shrink what the page shows."""
+    i = {k: j for j, k in enumerate(VALS)}
+    X, Y, P = [], [], []
+    for _, _, r in _rows(teams):
+        V = r[:, 6:]; p = V[:, i["poss"]]
+        X.append(np.c_[(V[:, i["qf"]] - V[:, i["qa"]]) / np.maximum(p, 1e-9), V[:, i["hm"]] / np.maximum(p, 1e-9)])
+        Y.append(100 * _adj_margin(V) / np.maximum(p, 1e-9)); P.append(p)
+    X, Y, P = np.vstack(X), np.concatenate(Y), np.concatenate(P)
+    m = P > 0
+    X, Y, P = X[m], Y[m], P[m]
+    w = P
+    k, h = np.linalg.lstsq(X * np.sqrt(w)[:, None], Y * np.sqrt(w), rcond=None)[0]
+    res = Y - X @ np.array([k, h])
+    # noise: E[res^2] = tau2 + c / poss  (WLS of res^2 on 1/poss, rows with 5+ poss)
+    sel = P >= 5
+    A = np.c_[np.ones(sel.sum()), 1 / P[sel]]
+    tau2, c = np.linalg.lstsq(A * np.sqrt(P[sel])[:, None], res[sel] ** 2 * np.sqrt(P[sel]), rcond=None)[0]
+    c = float(max(c, 1000.0))
+    cal = {"k": round(float(k), 4), "hca": round(float(h), 3), "c": round(c, 1), "tau2_row": round(float(max(tau2, 0.0)), 2)}
+    # pair synergy (difference in differences of residual rates), its spread across the league
+    d_all, se_all = [], []
+    for t, d, r in _rows(teams):
+        for a, b, did, se, _ in pair_synergy(d, r, cal):
+            d_all.append(did); se_all.append(se)
+    d_all, se_all = np.array(d_all), np.array(se_all)
+    ok = np.isfinite(d_all) & (se_all < 12)
+    cal["tau2_pair"] = round(float(max(np.var(d_all[ok]) - np.mean(se_all[ok] ** 2), 0.25)), 2) if ok.sum() > 50 else 1.0
+    cal["n_pair"] = int(ok.sum())
+    return cal
+
+
+def pair_synergy(d, r, cal, min_state=40.0):
+    """[(a, b, synergy, se, (poss of the 4 states))] for roster pairs with min_state poss in every state."""
+    i = {k: j for j, k in enumerate(VALS)}
+    V = r[:, 6:]; p = V[:, i["poss"]]
+    exp = (cal["k"] * (V[:, i["qf"]] - V[:, i["qa"]]) + cal["hca"] * V[:, i["hm"]]) / 100.0
+    R = _adj_margin(V) - exp                       # residual points
+    n = len(d["roster"])
+    M = np.zeros((len(r), n))
+    for j in range(5):
+        M[np.arange(len(r)), r[:, j].astype(int)] = 1.0
+    onP, onR = M.T @ p, M.T @ R
+    bP, bR = M.T @ (M * p[:, None]), M.T @ (M * R[:, None])
+    TP, TR = p.sum(), R.sum()
+    out = []
+    for a in range(n):
+        for b in range(a + 1, n):
+            ps = np.array([bP[a, b], onP[a] - bP[a, b], onP[b] - bP[a, b], TP - onP[a] - onP[b] + bP[a, b]])
+            if ps.min() < min_state:
+                continue
+            rs = np.array([bR[a, b], onR[a] - bR[a, b], onR[b] - bR[a, b], TR - onR[a] - onR[b] + bR[a, b]])
+            rate = 100 * rs / ps
+            did = rate[0] - rate[1] - rate[2] + rate[3]
+            se = float(np.sqrt(np.sum(cal["c"] / ps)))
+            out.append((d["roster"][a], d["roster"][b], float(did), se, ps))
+    return out
 
 
 def names_for(season):
@@ -437,10 +514,34 @@ def validate(min_poss=1500):
                       and Y[p][1] >= min_poss and Y[p][2] >= 500]
             a = np.array(a)
             res[f"{'comp' if comp else 'all'}_{mode}"] = {"r": round(float(np.corrcoef(a[:, 0], a[:, 1])[0, 1]), 3), "n": int(len(a))}
+    res["synergy"] = validate_synergy(seasons)
     (CACHE / "wowy_validation.json").write_text(json.dumps(res, indent=1))
     (OUT / "wowy_meta.js").write_text("window.BOOKER_WOWY_META=" + json.dumps(
         {"validation": res, "seasons": sorted(seasons + [LIVE]), "k3": K3, "kft": KFT}, separators=(",", ":")) + ";\n")
     print("validation:", json.dumps(res))
+
+
+def validate_synergy(seasons, min_state=150.0):
+    """Does pair synergy repeat? Same two players, same team, consecutive seasons."""
+    P = {}
+    for s in seasons:
+        o = _read(s)
+        if "cal" not in o:
+            continue
+        for t, d, r in _rows(o["teams"]):
+            for a, b, did, se, ps in pair_synergy(d, r, o["cal"], min_state):
+                P[(s, t, a, b)] = (did, se, o["cal"]["tau2_pair"])
+    x = [(v, P[(s + 1, t, a, b)]) for (s, t, a, b), v in P.items() if (s + 1, t, a, b) in P]
+    if len(x) < 30:
+        return {"n": len(x)}
+    A = np.array([[u[0], w[0], u[1], u[2]] for u, w in x])
+    r = float(np.corrcoef(A[:, 0], A[:, 1])[0, 1])
+    shr = A[:, 0] * A[:, 3] / (A[:, 3] + A[:, 2] ** 2)
+    slope = float(np.polyfit(shr, A[:, 1], 1)[0])
+    # expected yoy r if the true synergy were fixed: tau2 / sqrt((tau2+se1^2)(tau2+se2^2)) (mean)
+    return {"n": int(len(A)), "min_state_poss": min_state, "yoy_r": round(r, 3),
+            "shrunk_slope_next": round(slope, 2), "tau2_mean": round(float(A[:, 3].mean()), 2),
+            "se_mean": round(float(A[:, 2].mean()), 2)}
 
 
 if __name__ == "__main__":

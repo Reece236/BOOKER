@@ -20,7 +20,9 @@
   const SEASONS = () => (META().seasons || [LIVE]).slice().sort((a, b) => b - a);
   const TCOL = () => window.BOOKER_TEAM_COLOR || {};
   const W = (window.BOOKER_WOWY = window.BOOKER_WOWY || {});
-  const SE = (poss) => 170 / Math.sqrt(Math.max(poss, 1));       // ~1 s.e. of a net rating (pts/100)
+  let CAL = { k: 1, hca: 0, c: 28900, tau2_row: 4, tau2_pair: 4 };   // per season, from forecast/wowy.py
+  const SE = (poss) => Math.sqrt(CAL.c / Math.max(poss, 1));       // 1 s.e. of a net rating (pts/100)
+  const shrink = (v, poss, tau2) => (num(v) ? v * tau2 / (tau2 + CAL.c / Math.max(poss, 1)) : null);
 
   /* ------------------------------------------------------------ loading */
   const pending = {};
@@ -39,7 +41,7 @@
   /* ------------------------------------------------------------ state */
   const defMin = (s) => (s >= LIVE ? 250 : 1500);
   const S = { view: "build", season: LIVE, team: "", mode: "adj", garb: true, minPoss: defMin(LIVE), sort: "onoff", dir: -1, q: "",
-    bTeam: "PHO", on: [], off: [], comboN: 2, comboMin: 100, cSort: "net", cDir: -1, cAll: false,
+    bTeam: "PHO", on: [], off: [], comboN: 2, comboMin: 100, cSort: "vs", dMin: 250, dSort: "syn", dDir: -1, dTeam: "", cDir: -1, cAll: false,
     x: { m: "rOnOff", o: 0 }, y: { m: "aOnOff", o: 0 }, type: "scatter", cm: "team", c: "luck", size: "", hl: [], topN: 20, bottom: false,
     ident: true, trend: false, labels: true, avg: true };
   const MODE_LAB = { raw: "raw", adj: "luck-adjusted (3PA by xFG + FT)", all: "luck-adjusted, all shots by xFG" };
@@ -67,11 +69,43 @@
     R.luck = 100 * (lf - la) / p;                                   // raw net − adjusted net
     R.tm3 = g("a3f") > 0 ? g("m3f") / g("a3f") : null; R.xtm3 = g("a3f") > 0 ? g("x3f") / g("a3f") : null;
     R.op3 = g("a3a") > 0 ? g("m3a") / g("a3a") : null; R.xop3 = g("a3a") > 0 ? g("x3a") / g("a3a") : null;
-    R.qf = g("qf") / p; R.qa = g("qa") / p; R.exp = R.qf - R.qa;      // BOOKER talent on floor (net /100)
-    R.vsExp = R.n - R.exp;
+    R.qf = g("qf") / p; R.qa = g("qa") / p; R.home = ix.hm != null ? g("hm") / p : 0;
+    R.exp = CAL.k * (R.qf - R.qa) + CAL.hca * R.home;               // calibrated 10-player expectation (net /100)
+    R.vsExp = R.n - R.exp;                                          // synergy: beyond what the ten players predict
+    R.syn = shrink(R.vsExp, p, CAL.tau2_row);                       // shrunk for sample size
+    R.se = SE(p);
     return R;
   }
   const rowHas = (r, i) => r[0] === i || r[1] === i || r[2] === i || r[3] === i || r[4] === i;
+  // residual points of one lineup row vs the calibrated ten-player expectation, under the current mode
+  function rowResid(o, r) {
+    const ix = {}; o.vals.forEach((k, i) => (ix[k] = 6 + i));
+    const p = r[ix.poss], two = S.mode === "all", adj = S.mode !== "raw";
+    const lf = adj ? r[ix.l3f] + r[ix.lftf] + (two ? r[ix.l2f] : 0) : 0, la = adj ? r[ix.l3a] + r[ix.lfta] + (two ? r[ix.l2a] : 0) : 0;
+    const exp = (CAL.k * (r[ix.qf] - r[ix.qa]) + CAL.hca * (ix.hm != null ? r[ix.hm] : 0)) / 100;
+    return [p, (r[ix.pf] - lf) - (r[ix.pa] - la) - exp];
+  }
+  // pair synergy for every roster pair of team T: does B's presence change how A's lineups do vs expectation?
+  //   syn = (both - A alone) - (B alone - neither), each a residual rate per 100 (difference in differences)
+  const PS = {};
+  function pairSyn(o, T, team, minState = 40) {
+    const key = [o.season, team, S.mode, S.garb, minState].join("|"); if (PS[key]) return PS[key];
+    const n = T.roster.length, onP = new Float64Array(n), onR = new Float64Array(n), bP = new Float64Array(n * n), bR = new Float64Array(n * n);
+    let TP = 0, TR = 0;
+    for (const r of T.lineups) { if (S.garb && r[5]) continue; const [p, R] = rowResid(o, r); TP += p; TR += R;
+      for (let x = 0; x < 5; x++) { const i = r[x]; onP[i] += p; onR[i] += R;
+        for (let y = x + 1; y < 5; y++) { const j = r[y], a = Math.min(i, j), b = Math.max(i, j); bP[a * n + b] += p; bR[a * n + b] += R; } } }
+    const out = [];
+    for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) {
+      const ps = [bP[a * n + b], onP[a] - bP[a * n + b], onP[b] - bP[a * n + b], TP - onP[a] - onP[b] + bP[a * n + b]];
+      if (Math.min(...ps) < minState) continue;
+      const rs = [bR[a * n + b], onR[a] - bR[a * n + b], onR[b] - bR[a * n + b], TR - onR[a] - onR[b] + bR[a * n + b]];
+      const rt = rs.map((v, i) => 100 * v / ps[i]);
+      const syn = rt[0] - rt[1] - rt[2] + rt[3], se = Math.sqrt(ps.reduce((acc, q) => acc + CAL.c / q, 0));
+      out.push({ team, a: T.roster[a], b: T.roster[b], ps, rt, syn, se, shr: syn * CAL.tau2_pair / (CAL.tau2_pair + se * se) });
+    }
+    return (PS[key] = out);
+  }
 
   /* ------------------------------------------------------------ player records (leaderboard / chart) */
   const BK = {};
@@ -84,6 +118,7 @@
   function recs(s) {
     const key = rkey(s); if (RC[key]) return RC[key];
     const o = W[s]; if (!ok(o)) return [];
+    if (o.cal) CAL = o.cal;
     const out = [];
     Object.entries(o.teams).forEach(([team, T]) => {
       const tot = sum(o, T);
@@ -105,6 +140,9 @@
         R.oppQ = d(A, B, (x) => x.qa);
         const b = bookerOf(pid, s); R.booker = num(b.b) ? b.b : o.booker[pid]; R.bookerO = b.o; R.bookerD = b.d; R.waa = b.w;
         R.onoff = S.mode === "raw" ? R.rOnOff : R.aOnOff;
+        R.synOn = A.syn; R.synOnRaw = A.vsExp;
+        const mine = pairSyn(o, T, team, 150).filter((x) => x.a === pid || x.b === pid).map((x) => ({ p: x.a === pid ? x.b : x.a, v: x.syn, z: x.syn / x.se, se: x.se }));
+        if (mine.length) { mine.sort((x, y) => y.z - x.z); R.bestFit = mine[0]; R.worstFit = mine[mine.length - 1]; R.bestFitV = mine[0].v; R.worstFitV = mine[mine.length - 1].v; }
         out.push(R);
       });
     });
@@ -123,8 +161,11 @@
     ["aOnOffD", "Defensive on/off, luck-adj (+ = better)", "On/off", "num", (r) => r.aOnOffD],
     ["rOnOffO", "Offensive on/off, raw", "On/off", "num", (r) => r.rOnOffO],
     ["rOnOffD", "Defensive on/off, raw (+ = better)", "On/off", "num", (r) => r.rOnOffD],
-    ["expOnOff", "Expected on/off from talent on floor (BOOKER)", "Context", "num", (r) => r.expOnOff],
-    ["vsExp", "On/off vs talent-expected (luck-adj)", "Context", "num", (r) => r.vsExp],
+    ["synOnRaw", "His lineups vs 10-player expectation", "Synergy", "num", (r) => r.synOnRaw],
+    ["bestFitV", "Best teammate fit (pair synergy, 150+ poss per split)", "Synergy", "num", (r) => r.bestFitV],
+    ["worstFitV", "Worst teammate fit (pair synergy, 150+ poss per split)", "Synergy", "num", (r) => r.worstFitV],
+    ["expOnOff", "Expected on/off from the ten players (BOOKER)", "Synergy", "num", (r) => r.expOnOff],
+    ["vsExp", "On/off vs expected", "Synergy", "num", (r) => r.vsExp],
     ["oppQ", "Opponent talent faced, on − off (BOOKER)", "Context", "num", (r) => r.oppQ],
     ["garb", "Share of his possessions in garbage time", "Context", "pct", (r) => r.garb],
     ["aNOn", "Net rtg ON court, luck-adj", "On / off court", "num", (r) => r.aNOn],
@@ -156,14 +197,15 @@
       .map((m) => `<option value="${m[0]}" ${m[0] === sel ? "selected" : ""}>${esc(m[1])}</option>`).join("")}</optgroup>`).join(""); };
   const PRESETS = [
     ["raw", "Raw vs luck-adjusted on/off", { x: { m: "rOnOff", o: 0 }, y: { m: "aOnOff", o: 0 }, type: "scatter", ident: true, trend: false }],
-    ["exp", "On/off vs talent-expected", { x: { m: "expOnOff", o: 0 }, y: { m: "aOnOff", o: 0 }, type: "scatter", ident: true, trend: false }],
+    ["exp", "On/off: actual vs expected from the ten players", { x: { m: "expOnOff", o: 0 }, y: { m: "aOnOff", o: 0 }, type: "scatter", ident: true, trend: false }],
+    ["fit", "Best vs worst teammate fit", { x: { m: "worstFitV", o: 0 }, y: { m: "bestFitV", o: 0 }, type: "scatter", ident: false, trend: false }],
     ["bk", "Luck-adjusted on/off vs BOOKER", { x: { m: "booker", o: 0 }, y: { m: "aOnOff", o: 0 }, type: "scatter", ident: false, trend: true }],
     ["od", "Offensive vs defensive on/off", { x: { m: "aOnOffO", o: 0 }, y: { m: "aOnOffD", o: 0 }, type: "scatter", ident: false, trend: false }],
     ["op3", "Opponent 3P%: actual vs xFG", { x: { m: "xop3", o: 0 }, y: { m: "op3", o: 0 }, type: "scatter", ident: true, trend: false }],
     ["yoy", "Last season vs this season", { x: { m: "aOnOff", o: -1 }, y: { m: "aOnOff", o: 0 }, type: "scatter", ident: true, trend: true }],
     ["top", "Top luck-adjusted on/off (bars)", { y: { m: "aOnOff", o: 0 }, x: { m: "rOnOff", o: 0 }, type: "bar" }],
     ["lucky", "Luckiest on/off (bars)", { y: { m: "luck", o: 0 }, x: { m: "rOnOff", o: 0 }, type: "bar" }],
-    ["over", "Most above talent-expected (bars)", { y: { m: "vsExp", o: 0 }, x: { m: "rOnOff", o: 0 }, type: "bar" }],
+    ["over", "On/off most above expected (bars)", { y: { m: "vsExp", o: 0 }, x: { m: "rOnOff", o: 0 }, type: "bar" }],
   ];
 
   /* ------------------------------------------------------------ shell */
@@ -176,6 +218,7 @@
     await Promise.all(need.map(load));
     const o = W[s];
     if (!ok(o)) { root.innerHTML = `<p class="note">${o ? "This season's lineup file is being rebuilt by the daily refresh; check back shortly." : `No WOWY data for ${lab(s)}.`}</p>`; return; }
+    if (o.cal) CAL = o.cal;
     need.forEach(recs);
     const V = META().validation || {}, teams = Object.keys(o.teams).sort();
     if (!o.teams[S.bTeam]) S.bTeam = teams[0];
@@ -190,7 +233,7 @@
         also adjusting twos is worse (${vr("all_all")}), and dropping garbage time doesn't make it more predictive (${vr("comp_adj")}), it just shows competitive minutes
         (${(V.all_adj.n || 0).toLocaleString()} player-seasons, ${(V.min_poss || 1500).toLocaleString()}+ possessions).` : ""}</p>
       <div class="ex-top wy-top">
-        <div class="conf-toggle wy-views">${[["build", "Lineup builder"], ["combos", "Lineup rankings"], ["board", "Players"], ["chart", "Graphic builder"]]
+        <div class="conf-toggle wy-views">${[["build", "Lineup builder"], ["duos", "Synergy"], ["combos", "Lineup rankings"], ["board", "Players"], ["chart", "Graphic builder"]]
           .map(([k, l]) => `<button data-wv="${k}" class="${S.view === k ? "on" : ""}">${l}</button>`).join("")}</div>
         <label>Season <select id="wy-season">${SEASONS().map((v) => `<option value="${v}" ${v === s ? "selected" : ""}>${lab(v)}${v === LIVE ? " (so far)" : ""}</option>`).join("")}</select></label>
         <label>Shooting <select id="wy-mode">${[["adj", "Luck-adj (3s by xFG + FTs)"], ["all", "Luck-adj (all shots by xFG)"], ["raw", "Raw"]].map(([k, l]) => `<option value="${k}" ${S.mode === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
@@ -199,7 +242,8 @@
       <div id="wy-body"></div>
       <p class="note wy-foot">${o.xfg ? "Threes use the xFG model (walk-forward, shooter-specific)." : "xFG trains on earlier seasons' shot charts, so this season falls back to the shooter's 3P% (three seasons, shrunk to the league)."}
         ${o.ftLuck ? "Free throws: shooter's FT% (three seasons, shrunk)." : "No free-throw luck this season (the shooter feed starts in 2025-26)."}
-        Garbage time: ${fx(100 * o.garbShare, 1)}% of possessions. Talent = the five BOOKER ratings on the floor minus the opponents' five, per 100.
+        Garbage time: ${fx(100 * o.garbShare, 1)}% of possessions. Expected = ${fx(CAL.k, 2)} × (the five BOOKER ratings on the floor − the opponents' five) + home court ${fx(CAL.hca, 1)}, fit to this season's lineups.
+        ± = one standard error (√(${fx(CAL.c, 0)} / poss), measured from the lineup data).
         Possessions = clock time / 28.8 s. ± ≈ one standard error (170 / √poss). Regular season. Updated ${esc((o.asOf || "").slice(0, 10))}.</p>`;
     $$("[data-wv]").forEach((b) => (b.onclick = () => { S.view = b.dataset.wv; renderWowy(); }));
     $("#wy-season").onchange = (e) => { const ns = +e.target.value; if (S.minPoss === defMin(S.season)) S.minPoss = defMin(ns); S.season = ns; S.on = []; S.off = []; renderWowy(); };
@@ -207,7 +251,7 @@
     $("#wy-garb").onchange = (e) => { S.garb = e.target.checked; body(); };
     body();
   }
-  const body = () => (S.view === "board" ? board() : S.view === "chart" ? builder() : S.view === "combos" ? combos() : lineupBuilder());
+  const body = () => (S.view === "board" ? board() : S.view === "chart" ? builder() : S.view === "combos" ? combos() : S.view === "duos" ? duos() : lineupBuilder());
   const openP = (pid) => window.openPlayer && window.openPlayer(+pid);
   const last = (n) => { const s = String(n).replace(/ (Jr\.|Sr\.|II|III|IV)$/, ""); const p = s.split(" "); return p.length > 1 ? p.slice(1).join(" ") : s; };
   const cls = (v) => (num(v) ? (v > 0 ? "pos" : v < 0 ? "neg" : "") : "");
@@ -263,10 +307,10 @@
     const hdr = [S.on.length ? S.on.map((p) => nm(p)).join(" + ") : "", S.off.length ? "without " + S.off.map((p) => last(nm(p))).join(", ") : ""].filter(Boolean).join(" · ");
     const row = (s) => { const R = s.R; if (!(R.poss > 0)) return `<tr><td class="col-text">${esc(stateName(o, T, s))}</td><td colspan="10" class="muted">no possessions</td></tr>`;
       return `<tr><td class="col-text"><b>${esc(stateName(o, T, s))}</b></td><td>${Math.round(R.poss).toLocaleString()}</td>
-        <td class="${cls(R.n)}"><b>${sgn(R.n)}</b> <small class="muted">±${fx(SE(R.poss), 0)}</small></td><td class="${cls(s.Rr.n)}">${sgn(s.Rr.n)}</td>
-        <td>${fx(R.o)}</td><td>${fx(R.d)}</td><td class="${cls(R.luck)}">${sgn(R.luck)}</td>
-        <td>${show("pct", R.op3)} <small class="muted">${show("pct", R.xop3)}</small></td>
-        <td class="${cls(R.exp)}">${sgn(R.exp)}</td><td class="${cls(R.vsExp)}">${sgn(R.vsExp)}</td><td>${fx(100 * s.garb, 0)}%</td></tr>`; };
+        <td class="${cls(R.n)}">${sgn(R.n)}</td><td class="${cls(R.exp)}">${sgn(R.exp)}</td>
+        <td class="${cls(R.vsExp)}"><b>${sgn(R.vsExp)}</b> <small class="muted">±${fx(R.se, 0)}</small></td>
+        <td class="${cls(s.Rr.n)}">${sgn(s.Rr.n)}</td><td>${fx(R.o)}</td><td>${fx(R.d)}</td><td class="${cls(R.luck)}">${sgn(R.luck)}</td>
+        <td>${show("pct", R.op3)} <small class="muted">${show("pct", R.xop3)}</small></td><td>${fx(100 * s.garb, 0)}%</td></tr>`; };
     const agg5 = {};
     T.lineups.forEach((r) => { if ((S.garb && r[5]) || !ST[0].f(r)) return; const k = r.slice(0, 5).join(",");
       const v = agg5[k] || (agg5[k] = new Float64Array(NV(o))); for (let j = 0; j < v.length; j++) v[j] += r[6 + j]; });
@@ -275,15 +319,17 @@
       <div class="wy-head"><div><h3 class="ex-title">${esc(hdr)}</h3>
         <div class="ex-sub">${S.bTeam} · ${lab(S.season)} · ${esc(MODE_LAB[S.mode])}${S.garb ? " · garbage time removed" : ""} · team overall ${sgn(team.n)} (${Math.round(team.poss).toLocaleString()} poss)</div></div>
         <button class="ex-tog" id="wy-card">Download card (PNG)</button></div>
-      <div class="table-scroll"><table class="grid wy-st"><thead><tr><th class="col-text">Who's on the floor</th><th>Poss</th><th>Net</th><th>Raw net</th><th>ORtg</th><th>DRtg</th>
-        <th title="Shooting luck: raw net − adjusted net">Luck</th><th title="Opponents' 3P% (xFG-expected in grey)">Opp 3P% <small>(xFG)</small></th>
-        <th title="BOOKER talent on the floor: own five − opponents' five, per 100">Talent</th><th title="Net − talent: what these minutes did beyond who was on the floor">vs talent</th><th>Garbage</th></tr></thead>
+      ${pairBox(o, T)}
+      <div class="table-scroll"><table class="grid wy-st"><thead><tr><th class="col-text">Who's on the floor</th><th>Poss</th><th>Net</th>
+        <th title="What the ten players on the floor (BOOKER, calibrated) + home court predict, per 100">Expected</th>
+        <th title="Net − expected: how these minutes did beyond the ten players' individual ratings (± one standard error)">vs expected</th>
+        <th>Raw net</th><th>ORtg</th><th>DRtg</th><th title="Shooting luck: raw net − adjusted net">Luck</th><th title="Opponents' 3P% (xFG-expected in grey)">Opp 3P% <small>(xFG)</small></th><th>Garbage</th></tr></thead>
         <tbody>${ST.map(row).join("")}</tbody></table></div>
       <div class="wy-explain" id="wy-exp"></div>
       <div class="wy-pair"><div class="wy-pair-chart"><h3 class="sub-head">Net rating by state</h3><div class="wy-pcanvas"><canvas id="wy-pc"></canvas></div></div>
-        <div><h3 class="sub-head">Most-used five-man lineups that match</h3><div class="table-scroll"><table class="grid wy-l5"><thead><tr><th class="col-text">Lineup</th><th>Poss</th><th>Net</th><th>Luck</th><th>Talent</th></tr></thead>
+        <div><h3 class="sub-head">Most-used five-man lineups that match</h3><div class="table-scroll"><table class="grid wy-l5"><thead><tr><th class="col-text">Lineup</th><th>Poss</th><th>Net</th><th>Expected</th><th>vs exp</th></tr></thead>
         <tbody>${L5.map((x) => `<tr><td class="col-text">${x.ids.map((i) => esc(last(o.names[T.roster[i]]))).join(", ")}</td><td>${Math.round(x.R.poss)}</td>
-          <td class="${cls(x.R.n)}">${sgn(x.R.n)}</td><td class="${cls(x.R.luck)}">${sgn(x.R.luck)}</td><td class="${cls(x.R.exp)}">${sgn(x.R.exp)}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">none</td></tr>`}</tbody></table></div></div></div>`;
+          <td class="${cls(x.R.n)}">${sgn(x.R.n)}</td><td class="${cls(x.R.exp)}">${sgn(x.R.exp)}</td><td class="${cls(x.R.vsExp)}">${sgn(x.R.vsExp)}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">none</td></tr>`}</tbody></table></div></div></div>`;
     $("#wy-exp").innerHTML = explain(o, T, ST, team);
     $("#wy-card").onclick = () => card(o, T, ST, team, hdr);
     drawStates(o, T, ST);
@@ -295,38 +341,83 @@
     pchart = new Chart($("#wy-pc"), { type: "bar",
       data: { labels: X.map((s) => [stateName(o, T, s), `${Math.round(s.R.poss)} poss`]),
         datasets: [{ label: "Net per 100", data: X.map((s) => s.R.n), backgroundColor: X.map((s, i) => hexA(col, Math.max(0.25, 0.95 - 0.18 * i))), borderWidth: 0, order: 2 },
-          { label: "Talent-expected", data: X.map((s) => s.R.exp), type: "line", showLine: false, pointStyle: "line", pointRadius: 16, pointBorderWidth: 3, borderColor: "#222", backgroundColor: "#222", order: 1 }] },
+          { label: "Expected (ten players)", data: X.map((s) => s.R.exp), type: "line", showLine: false, pointStyle: "line", pointRadius: 16, pointBorderWidth: 3, borderColor: "#222", backgroundColor: "#222", order: 1 }] },
       options: { maintainAspectRatio: false, animation: false, plugins: { legend: { display: true, labels: { boxWidth: 10, font: { size: 11 } } },
         tooltip: { callbacks: { label: (t) => `${t.dataset.label}: ${sgn(t.raw)}` } } },
         scales: { y: { title: { display: true, text: "Net per 100" }, grid: { color: "#ececec" } }, x: { grid: { display: false }, ticks: { font: { size: 10.5 } } } } } });
   }
-  // plain-English explanation: per state, then why the best and worst states differ
+  // the pair-synergy headline for the ON players (every pair among them)
+  function pairBox(o, T) {
+    if (S.on.length < 2) return "";
+    const all = pairSyn(o, T, S.bTeam, 1), nm = (p) => last(o.names[p] || p), out = [];
+    for (let i = 0; i < S.on.length; i++) for (let j = i + 1; j < S.on.length; j++) {
+      const a = S.on[i], b = S.on[j], x = all.find((q) => (q.a === a && q.b === b) || (q.a === b && q.b === a)); if (!x) continue;
+      const flip = x.a !== a, rA = flip ? [x.rt[0], x.rt[2], x.rt[1], x.rt[3]] : x.rt, ps = flip ? [x.ps[0], x.ps[2], x.ps[1], x.ps[3]] : x.ps;
+      const thin = Math.min(...ps) < 150;
+      out.push(`<div class="wy-syn"><div class="wy-syn-n ${cls(x.syn)}">${sgn(x.syn)}<small>pair synergy ± ${fx(x.se, 0)}</small></div>
+        <div><b>${esc(nm(a))} × ${esc(nm(b))}</b>: ${esc(nm(a))}'s lineups run <b>${sgn(rA[0])}</b> vs expectation with ${esc(nm(b))} on and <b>${sgn(rA[1])}</b> with him off,
+        so ${esc(nm(b))} adds <b>${sgn(rA[0] - rA[1])}</b> to them beyond the ratings. Without ${esc(nm(a))}, ${esc(nm(b))}'s lineups run ${sgn(rA[2])} vs ${sgn(rA[3])} when neither plays
+        (${sgn(rA[2] - rA[3])}). The difference, <b>${sgn(x.syn)}</b>, is what they did <i>together</i> beyond both ratings${thin ? "; one of the four splits is under 150 possessions" : ""}.
+        ${Math.abs(x.syn) < 2 * x.se ? `That's inside the noise (± ${fx(x.se, 0)}).` : `That's outside the usual noise (± ${fx(x.se, 0)}), but see the note below.`}</div></div>`);
+    }
+    const V = (META().validation || {}).synergy;
+    return out.length ? `<div class="wy-synbox">${out.join("")}<p class="note">${synNote(V)}</p></div>` : "";
+  }
+  const synNote = (V) => V && V.n ? `Backtest: pair synergy measured this way does not repeat. Across ${V.n.toLocaleString()} teammate pairs (2014-15 to 2025-26, 150+ possessions in every split)
+    a pair's synergy one season has r = ${V.yoy_r} with the same pair's next season, and still ~0 for pairs with 1,000+ possessions in every split. Read it as what happened, not as fit that will carry forward;
+    the part that does carry forward is the expectation (who was on the floor).` : "";
+  // plain-English explanation of each state against its expectation, then the biggest gap
   function explain(o, T, ST, team) {
     const X = ST.filter((s) => s.R.poss >= 25);
     if (!X.length) return "";
     const nmS = (s) => stateName(o, T, s, false), lux = S.mode !== "raw";
     const lines = X.map((s) => { const R = s.R, bits = [];
-      bits.push(`<b>${esc(nmS(s))}</b> (${Math.round(R.poss).toLocaleString()} poss): <b>${sgn(R.n)}</b>${lux ? ` (raw ${sgn(s.Rr.n)})` : ""}`);
-      bits.push(`the ten players on the floor project to ${sgn(R.exp)} (${esc(S.bTeam)} five ${sgn(R.qf)}, opponents ${sgn(R.qa)}), so these minutes ran <b>${sgn(R.vsExp)}</b> vs that projection${Math.abs(R.vsExp) < SE(R.poss) ? " (within noise)" : ""}`);
-      if (lux && Math.abs(R.luck) >= 1.5 && num(R.op3)) bits.push(`shooting luck ${R.luck > 0 ? "flattered" : "hurt"} the raw number by ${fx(Math.abs(R.luck))} (opponents ${show("pct", R.op3)} from three vs ${show("pct", R.xop3)} xFG; ${esc(S.bTeam)} ${show("pct", R.tm3)} vs ${show("pct", R.xtm3)})`);
+      bits.push(`<b>${esc(nmS(s))}</b> (${Math.round(R.poss).toLocaleString()} poss): <b>${sgn(R.n)}</b> per 100 against an expected <b>${sgn(R.exp)}</b>
+        (${esc(S.bTeam)} five ${sgn(R.qf)}, opponents ${sgn(R.qa)}) → <b>${sgn(R.vsExp)}</b> vs expectation, ± ${fx(R.se, 0)}${Math.abs(R.vsExp) < R.se ? " (within noise)" : ""}`);
+      if (lux && Math.abs(R.luck) >= 1.5 && num(R.op3)) bits.push(`shooting luck ${R.luck > 0 ? "flattered" : "hurt"} the raw number by ${fx(Math.abs(R.luck))} (opponents ${show("pct", R.op3)} from three vs ${show("pct", R.xop3)} xFG; ${esc(S.bTeam)} ${show("pct", R.tm3)} vs ${show("pct", R.xtm3)}), already removed`);
       bits.push(`offense ${fx(R.o)}, defense ${fx(R.d)} (team ${fx(team.o)} / ${fx(team.d)})`);
-      if (s.garb >= 0.08) bits.push(`${fx(100 * s.garb, 0)}% of these minutes were garbage time${S.garb ? ", removed" : ", included"}`);
+      if (s.garb >= 0.08) bits.push(`${fx(100 * s.garb, 0)}% garbage time${S.garb ? ", removed" : ", included"}`);
       return `<li>${bits.join("; ")}.</li>`; });
     let why = "";
     const srt = X.slice().sort((a, b) => b.R.n - a.R.n), best = srt[0], worst = srt[srt.length - 1];
     if (X.length >= 2 && best !== worst) {
-      const d = best.R.n - worst.R.n, dOpp = worst.R.qa - best.R.qa, dOwn = best.R.qf - worst.R.qf;
-      const dLuck = lux ? (best.Rr.n - best.R.n) - (worst.Rr.n - worst.R.n) : 0;
-      const resid = d - (dOpp + dOwn), se = Math.sqrt(SE(best.R.poss) ** 2 + SE(worst.R.poss) ** 2);
-      const dO = best.R.o - worst.R.o, dD = worst.R.d - best.R.d;
-      const bits = [];
-      if (Math.abs(dOpp) >= 0.8) bits.push(`<b>${sgn(dOpp)}</b> is the opponents: “${esc(nmS(best))}” faced ${dOpp > 0 ? "weaker" : "stronger"} units (opponent talent ${sgn(best.R.qa)} vs ${sgn(worst.R.qa)}), typical of ${dOpp > 0 ? "minutes against benches" : "minutes against starters"}`);
-      if (Math.abs(dOwn) >= 0.8) bits.push(`<b>${sgn(dOwn)}</b> is the ${esc(S.bTeam)} players around them (${sgn(best.R.qf)} vs ${sgn(worst.R.qf)})`);
-      bits.push(`the other <b>${sgn(resid)}</b> is unexplained by talent: it comes ${Math.abs(dO) > Math.abs(dD) ? `mostly on offense (${sgn(dO)} ORtg)` : `mostly on defense (${sgn(dD)} points allowed)`}, and ${Math.abs(resid) > 1.5 * se ? `it's bigger than the noise (± ${fx(se, 0)}), so it looks like a real fit effect` : `it's within the noise for these samples (± ${fx(se, 0)}), so don't read it as proof the combination fails`}`);
-      if (lux && Math.abs(dLuck) >= 1) bits.push(`in raw numbers shooting luck ${dLuck > 0 ? "widens" : "narrows"} the gap by another ${fx(Math.abs(dLuck))}; that part is already removed here`);
-      why = `<p><b>Why “${esc(nmS(best))}” (${sgn(best.R.n)}) beats “${esc(nmS(worst))}” (${sgn(worst.R.n)}) by ${fx(d)}:</b> ${bits.join("; ")}.</p>`;
+      const d = best.R.n - worst.R.n, dE = best.R.exp - worst.R.exp, dS = best.R.vsExp - worst.R.vsExp;
+      const se = Math.sqrt(best.R.se ** 2 + worst.R.se ** 2), dOpp = worst.R.qa - best.R.qa;
+      why = `<p><b>“${esc(nmS(best))}” (${sgn(best.R.n)}) vs “${esc(nmS(worst))}” (${sgn(worst.R.n)}), a ${fx(d)}-point gap:</b>
+        <b>${sgn(dE)}</b> of it is expected from who was on the floor${Math.abs(dOpp) >= 1 ? ` (mostly the opponents: ${sgn(best.R.qa)} vs ${sgn(worst.R.qa)}, ${dOpp > 0 ? "benches vs starters" : "starters vs benches"})` : ""},
+        and <b>${sgn(dS)}</b> is beyond expectation, ${Math.abs(dS) > 1.5 * se ? `bigger than this season's noise (± ${fx(se, 0)}), though gaps beyond expectation like this have not repeated the next season` : `inside the noise (± ${fx(se, 0)}) for these samples`}.</p>`;
     }
     return `<ul>${lines.join("")}</ul>${why}`;
+  }
+
+  /* ------------------------------------------------------------ synergy (duos) */
+  function duos() {
+    const o = W[S.season], teams = Object.keys(o.teams).sort(), nm = (p) => o.names[p] || p;
+    let L = [];
+    (S.dTeam ? [S.dTeam] : teams).forEach((t) => (L = L.concat(pairSyn(o, o.teams[t], t, S.dMin))));
+    const key = { syn: (x) => x.syn, z: (x) => x.syn / x.se, both: (x) => x.ps[0], tog: (x) => x.rt[0] }[S.dSort];
+    L.sort((a, b) => S.dDir * (key(a) - key(b)));
+    const th = (k, l, t) => `<th class="sortable-h${S.dSort === k ? " on" : ""}" data-dk="${k}" ${t ? `title="${t}"` : ""}>${l}${S.dSort === k ? (S.dDir < 0 ? " ▾" : " ▴") : ""}</th>`;
+    const V = (META().validation || {}).synergy;
+    $("#wy-body").innerHTML = `
+      <p class="wy-dek">Each pair's four splits (together, each without the other, neither), all measured <b>against what the ten players on the floor predict</b>.
+        Pair synergy = (together − A alone) − (B alone − neither): what they did together beyond both ratings, the part an additive model can't see.</p>
+      <p class="note wy-warn">${synNote(V)}</p>
+      <div class="ex-top">
+        <label>Team <select id="wy-dt"><option value="">All</option>${teams.map((t) => `<option ${t === S.dTeam ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label>Min poss in every split <input id="wy-dmin" type="number" step="25" min="0" value="${S.dMin}" style="width:80px"></label>
+        <span class="muted">${L.length.toLocaleString()} pairs · click one to open it in the builder</span>
+      </div>
+      <div class="table-scroll"><table class="grid wy-dtable"><thead><tr><th>#</th><th class="col-text">Pair</th><th>Team</th>${th("both", "Together<br><small>poss</small>")}
+        ${th("tog", "Together<br><small>vs exp</small>")}<th>A alone<br><small>vs exp</small></th><th>B alone<br><small>vs exp</small></th><th>Neither<br><small>vs exp</small></th>
+        ${th("syn", "Pair synergy")}${th("z", "z", "synergy ÷ standard error")}</tr></thead>
+        <tbody>${L.slice(0, 300).map((x, i) => `<tr class="clickable" data-t="${x.team}" data-a="${x.a}" data-b="${x.b}"><td class="muted">${i + 1}</td>
+          <td class="col-text"><b>${esc(last(nm(x.a)))}</b> × <b>${esc(last(nm(x.b)))}</b></td><td>${x.team}</td><td>${Math.round(x.ps[0]).toLocaleString()}</td>
+          ${x.rt.map((v) => `<td class="${cls(v)}">${sgn(v)}</td>`).join("")}<td class="${cls(x.syn)}"><b>${sgn(x.syn)}</b> <small class="muted">±${fx(x.se, 0)}</small></td><td>${sgn(x.syn / x.se, 1)}</td></tr>`).join("")}</tbody></table></div>`;
+    $("#wy-dt").onchange = (e) => { S.dTeam = e.target.value; duos(); };
+    $("#wy-dmin").onchange = (e) => { S.dMin = Math.max(1, +e.target.value || 1); duos(); };
+    $$(".wy-dtable th[data-dk]").forEach((h) => (h.onclick = () => { const k = h.dataset.dk; if (S.dSort === k) S.dDir = -S.dDir; else { S.dSort = k; S.dDir = -1; } duos(); }));
+    $$(".wy-dtable tbody tr").forEach((tr) => (tr.onclick = () => { S.bTeam = tr.dataset.t; S.on = [+tr.dataset.a, +tr.dataset.b]; S.off = []; S.view = "build"; renderWowy(); }));
   }
 
   /* ------------------------------------------------------------ lineup rankings */
@@ -337,7 +428,7 @@
       subsets(r.slice(0, 5).sort((a, b) => a - b), N).forEach((c) => { const k = t + "|" + c.join(","); const v = A[k] || (A[k] = new Float64Array(NV(o))); for (let j = 0; j < v.length; j++) v[j] += r[6 + j]; }); }); });
     const rows = Object.entries(A).map(([k, v]) => { const [t, ids] = k.split("|"); return { t, ids: ids.split(",").map(Number), T: o.teams[t], R: rates(o, v), Rr: rates(o, v, "raw") }; })
       .filter((x) => x.R.poss >= S.comboMin);
-    const key = { net: (x) => x.R.n, raw: (x) => x.Rr.n, poss: (x) => x.R.poss, o: (x) => x.R.o, d: (x) => -x.R.d, luck: (x) => x.R.luck, exp: (x) => x.R.exp, vs: (x) => x.R.vsExp }[S.cSort];
+    const key = { net: (x) => x.R.n, raw: (x) => x.Rr.n, poss: (x) => x.R.poss, o: (x) => x.R.o, d: (x) => -x.R.d, luck: (x) => x.R.luck, exp: (x) => x.R.exp, vs: (x) => x.R.vsExp, z: (x) => x.R.vsExp / x.R.se }[S.cSort] || ((x) => x.R.vsExp / x.R.se);
     rows.sort((a, b) => S.cDir * (key(a) - key(b)));
     const th = (k, l, t) => `<th class="sortable-h${S.cSort === k ? " on" : ""}" data-ck="${k}" ${t ? `title="${t}"` : ""}>${l}${S.cSort === k ? (S.cDir < 0 ? " ▾" : " ▴") : ""}</th>`;
     $("#wy-body").innerHTML = `
@@ -349,11 +440,11 @@
         <span class="muted">${rows.length.toLocaleString()} combos · click one to open it in the builder</span>
       </div>
       <div class="table-scroll"><table class="grid wy-ctable"><thead><tr><th>#</th><th class="col-text">Players</th>${S.cAll ? "<th>Team</th>" : ""}${th("poss", "Poss")}${th("net", "Net")}${th("raw", "Raw")}
-        ${th("o", "ORtg")}${th("d", "DRtg", "sorted best (lowest) first")}${th("luck", "Luck")}${th("exp", "Talent")}${th("vs", "vs talent")}</tr></thead>
+        ${th("o", "ORtg")}${th("d", "DRtg", "sorted best (lowest) first")}${th("luck", "Luck")}${th("exp", "Expected")}${th("vs", "vs exp")}${th("z", "z", "vs expected ÷ its standard error")}</tr></thead>
         <tbody>${rows.slice(0, 300).map((x, i) => `<tr class="clickable" data-t="${x.t}" data-ids="${x.ids.map((j) => x.T.roster[j]).join(",")}"><td class="muted">${i + 1}</td>
           <td class="col-text">${x.ids.map((j) => esc(last(o.names[x.T.roster[j]]))).join(", ")}</td>${S.cAll ? `<td>${x.t}</td>` : ""}<td>${Math.round(x.R.poss).toLocaleString()}</td>
           <td class="${cls(x.R.n)}"><b>${sgn(x.R.n)}</b></td><td class="${cls(x.Rr.n)}">${sgn(x.Rr.n)}</td><td>${fx(x.R.o)}</td><td>${fx(x.R.d)}</td>
-          <td class="${cls(x.R.luck)}">${sgn(x.R.luck)}</td><td class="${cls(x.R.exp)}">${sgn(x.R.exp)}</td><td class="${cls(x.R.vsExp)}">${sgn(x.R.vsExp)}</td></tr>`).join("")}</tbody></table></div>`;
+          <td class="${cls(x.R.luck)}">${sgn(x.R.luck)}</td><td class="${cls(x.R.exp)}">${sgn(x.R.exp)}</td><td class="${cls(x.R.vsExp)}">${sgn(x.R.vsExp)} <small class="muted">±${fx(x.R.se, 0)}</small></td><td class="${cls(x.R.vsExp)}">${sgn(x.R.vsExp / x.R.se, 1)}</td></tr>`).join("")}</tbody></table></div>`;
     $("#wy-ct").onchange = (e) => { S.bTeam = e.target.value; combos(); };
     $("#wy-call").onchange = (e) => { S.cAll = e.target.checked; combos(); };
     $$("[data-cn]").forEach((b) => (b.onclick = () => { S.comboN = +b.dataset.cn; S.comboMin = { 2: 100, 3: 75, 4: 50, 5: 40 }[S.comboN]; combos(); }));
@@ -370,7 +461,8 @@
       [raw ? "rNOn" : "aNOn", "Net on", "s"], [raw ? "rNOff" : "aNOff", "Net off", "s"], ["onoff", "On/off", "s", "Net on − net off"],
       [raw ? "rOnOffO" : "aOnOffO", "Off", "s", "Offensive rating on − off"], [raw ? "rOnOffD" : "aOnOffD", "Def", "s", "Points allowed off − on (+ = better defense on court)"],
       [raw ? "aOnOff" : "rOnOff", raw ? "Adj on/off" : "Raw on/off", "s"], ["luck", "Luck", "s", "Raw on/off − luck-adjusted"],
-      ["expOnOff", "Talent", "s", "On/off expected from BOOKER talent on the floor (teammates + opponents)"], ["vsExp", "vs talent", "s", "Luck-adjusted on/off − talent-expected"],
+      ["expOnOff", "Exp on/off", "s", "On/off expected from the ten players on the floor (teammates + opponents)"], ["vsExp", "vs exp", "s", "On/off − expected"],
+      ["bestFitV", "Best fit", "fit", "Teammate with the strongest positive pair synergy (by z); descriptive, does not repeat year to year"], ["worstFitV", "Worst fit", "fit", "Teammate with the strongest negative pair synergy (by z)"],
       ["op3Luck", "Opp 3P vs xFG", "pp"], ["garb", "Garbage", "pct", "Share of his minutes in garbage time"], ["booker", "BOOKER", "s", "BOOKER isolated impact /100"],
     ];
     if (!cols.some((c) => c[0] === S.sort)) S.sort = "onoff";
@@ -380,7 +472,9 @@
     R.sort((a, b) => { const A = a[S.sort], B = b[S.sort]; if (txt) return S.dir * String(A).localeCompare(String(B));
       if (!num(A) || !num(B)) return num(A) ? -1 : num(B) ? 1 : 0; return S.dir * (A - B); });
     const teams = Object.keys(W[S.season].teams).sort();
-    const cell = (r, [k, , kind]) => kind === "text" ? `<td class="col-text">${k === "name" ? `<b>${esc(r[k])}</b>` : esc(r[k])}</td>`
+    const nmP = (p) => last((W[S.season].names || {})[p] || p);
+    const cell = (r, [k, , kind]) => kind === "fit" ? `<td class="col-text ${cls(r[k])}">${r[k === "bestFitV" ? "bestFit" : "worstFit"] ? `${sgn(r[k])} <small>${esc(nmP(r[k === "bestFitV" ? "bestFit" : "worstFit"].p))}</small>` : "—"}</td>`
+      : kind === "text" ? `<td class="col-text">${k === "name" ? `<b>${esc(r[k])}</b>` : esc(r[k])}</td>`
       : `<td class="${kind === "s" && k !== "luck" ? cls(r[k]) : ""}">${show(kind === "s" ? "num" : kind, r[k], kind === "s")}</td>`;
     $("#wy-body").innerHTML = `
       <div class="wy-bar"><label>Team <select id="wy-team"><option value="">All</option>${teams.map((t) => `<option ${t === S.team ? "selected" : ""}>${t}</option>`).join("")}</select></label>
@@ -562,7 +656,7 @@
   async function card(o, T, ST, team, hdr) {
     const X = ST.filter((s) => s.R.poss > 0), F = FONT(), col = TCOL()[S.bTeam] || "#333";
     const Wd = 1200, pad = 48, rowH = 66, r = 2;
-    const why = $("#wy-exp p") ? $("#wy-exp p").innerText : "";
+    const why = [$(".wy-syn div:last-child") ? $(".wy-syn div:last-child").innerText : "", $("#wy-exp p") ? $("#wy-exp p").innerText : ""].filter(Boolean).join("  ");
     const meas = document.createElement("canvas").getContext("2d"); meas.font = `17px ${F}`;
     const whyH = why ? wrap(meas, why, 0, 0, Wd - 2 * pad, 25, false) : 0;
     const H = 190 + X.length * rowH + 40 + whyH + 70;
@@ -583,14 +677,14 @@
       const R = s.R, yc = y0 + i * rowH + rowH / 2 - 10;
       g.textAlign = "left"; g.fillStyle = "#111"; g.font = `700 20px ${F}`; g.fillText(stateName(o, T, s), pad, yc - 2);
       g.fillStyle = "#777"; g.font = `14px ${F}`;
-      g.fillText(`${Math.round(R.poss).toLocaleString()} poss · ORtg ${fx(R.o)} · DRtg ${fx(R.d)}${S.mode !== "raw" ? ` · raw ${sgn(s.Rr.n)}` : ""} · talent ${sgn(R.exp)}`, pad, yc + 20);
+      g.fillText(`${Math.round(R.poss).toLocaleString()} poss · ORtg ${fx(R.o)} · DRtg ${fx(R.d)}${S.mode !== "raw" ? ` · raw ${sgn(s.Rr.n)}` : ""} · expected ${sgn(R.exp)} · vs exp ${sgn(R.vsExp)} ±${fx(R.se, 0)}`, pad, yc + 20);
       g.fillStyle = hexA(col, R.n >= 0 ? 0.92 : 0.5); const w = sc(R.n); g.fillRect(w >= 0 ? zx : zx + w, yc - 17, Math.abs(w), 32);
       if (num(R.exp)) { g.fillStyle = "#111"; g.fillRect(zx + sc(R.exp) - 2, yc - 23, 4, 44); }
       g.fillStyle = "#111"; g.font = `800 26px ${F}`; g.fillText(sgn(R.n), x0 + bw + 16, yc + 9);
     });
     let y = y0 + X.length * rowH + 4;
     g.fillStyle = "#777"; g.font = `13px ${F}`; g.textAlign = "left";
-    g.fillText("Bar = net per 100 possessions.   Black tick = what the ten players on the floor project to (BOOKER, own five − opponents).", pad, y);
+    g.fillText("Bar = net per 100 possessions.   Black tick = expected from the ten players on the floor (BOOKER, calibrated, + home court).", pad, y);
     y += 36; g.fillStyle = "#222"; g.font = `17px ${F}`; if (why) wrap(g, why, pad, y, Wd - 2 * pad, 25);
     g.fillStyle = "#999"; g.font = `13px ${F}`; g.fillText("Luck-adjusted: threes at xFG (shot + shooter), free throws at FT%. Noise ≈ ±170/√poss.", pad, H - 28);
     g.textAlign = "right"; g.fillStyle = col; g.font = `800 16px ${F}`; g.fillText(`BOOKER · ${SITE}`, Wd - pad, H - 28);
