@@ -1,9 +1,9 @@
-/* BOOKER WOWY: luck-adjusted with-or-without-you on/off, a graphic builder, and teammate splits.
- * Data: data/wowy/wowy_{season}.js (window.BOOKER_WOWY[season]), built by forecast/wowy.py and
- * loaded on demand. Each player-team row holds on-court and off-court sums of
- *   poss, pf, pa (points for/against), lf, la (shooting luck for/against = pts above expected
- *   on 3PA and FTA), a3f m3f x3f (team 3PA/3PM/expected 3PM), a3a m3a x3a (opponents').
- * Luck-adjusted points = actual points - luck. Ratings are per 100 possessions.
+/* BOOKER WOWY + lineup builder (luck-adjusted with xFG, garbage time removed).
+ * Data: data/wowy/wowy_{season}.js -> window.BOOKER_WOWY[season], built by forecast/wowy.py:
+ *   teams[T] = { roster: [pid...], lineups: [[i1..i5 (roster idx), garb(0/1), ...vals]] }
+ *   vals = poss pf pa l3f l3a l2f l2a lftf lfta a3f m3f x3f a3a m3a x3a qf qa
+ *   l* = shooting luck (points above xFG / FT expectation), q* = possession-weighted sum of the
+ *   five BOOKER ratings (talent on floor). Every on/off number on the page is an aggregate of rows.
  */
 (function () {
   "use strict";
@@ -12,7 +12,7 @@
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const num = (v) => typeof v === "number" && isFinite(v);
-  const sgn = (v, d = 1) => (num(v) ? (v > 0 ? "+" : "") + v.toFixed(d) : "—");
+  const sgn = (v, d = 1) => (num(v) ? (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(d) : "—");
   const fx = (v, d = 1) => (num(v) ? v.toFixed(d) : "—");
   const lab = (s) => `${s - 1}-${String(s).slice(2)}`;
   const LIVE = 2027;
@@ -20,6 +20,7 @@
   const SEASONS = () => (META().seasons || [LIVE]).slice().sort((a, b) => b - a);
   const TCOL = () => window.BOOKER_TEAM_COLOR || {};
   const W = (window.BOOKER_WOWY = window.BOOKER_WOWY || {});
+  const SE = (poss) => 170 / Math.sqrt(Math.max(poss, 1));       // ~1 s.e. of a net rating (pts/100)
 
   /* ------------------------------------------------------------ loading */
   const pending = {};
@@ -33,60 +34,87 @@
       document.head.appendChild(el);
     }));
   }
+  const ok = (o) => o && o.teams && Object.values(o.teams)[0] && Object.values(o.teams)[0].lineups;
 
-  /* ------------------------------------------------------------ records */
-  const BK = {};                                   // "pid:season" -> site player row (BOOKER)
+  /* ------------------------------------------------------------ state */
+  const defMin = (s) => (s >= LIVE ? 250 : 1500);
+  const S = { view: "build", season: LIVE, team: "", mode: "adj", garb: true, minPoss: defMin(LIVE), sort: "onoff", dir: -1, q: "",
+    bTeam: "PHO", on: [], off: [], comboN: 2, comboMin: 100, cSort: "net", cDir: -1, cAll: false,
+    x: { m: "rOnOff", o: 0 }, y: { m: "aOnOff", o: 0 }, type: "scatter", cm: "team", c: "luck", size: "", hl: [], topN: 20, bottom: false,
+    ident: true, trend: false, labels: true, avg: true };
+  const MODE_LAB = { raw: "raw", adj: "luck-adjusted (3PA by xFG + FT)", all: "luck-adjusted, all shots by xFG" };
+
+  /* ------------------------------------------------------------ aggregation */
+  const NV = (o) => o.vals.length;
+  // sum lineup rows of team T passing f(row); garbage time removed when S.garb
+  function sum(o, T, f) {
+    const n = NV(o), out = new Float64Array(n);
+    for (const r of T.lineups) { if (S.garb && r[5]) continue; if (f && !f(r)) continue; for (let k = 0; k < n; k++) out[k] += r[6 + k]; }
+    return out;
+  }
+  const garbPoss = (o, T, f) => { let g = 0, a = 0; for (const r of T.lineups) { if (f && !f(r)) continue; a += r[6]; if (r[5]) g += r[6]; } return a ? g / a : 0; };
+  // rates from a sums vector; mode raw | adj | all
+  function rates(o, v, mode = S.mode) {
+    const ix = {}; o.vals.forEach((k, i) => (ix[k] = i));
+    const g = (k) => v[ix[k]], p = g("poss");
+    if (!(p > 0)) return { poss: 0 };
+    const two = mode === "all";
+    const lf = g("l3f") + g("lftf") + (two ? g("l2f") : 0), la = g("l3a") + g("lfta") + (two ? g("l2a") : 0);
+    const L = mode === "raw" ? [0, 0] : [lf, la];
+    const R = { poss: p, o: 100 * (g("pf") - L[0]) / p, d: 100 * (g("pa") - L[1]) / p };
+    R.n = R.o - R.d;
+    R.rawN = 100 * (g("pf") - g("pa")) / p;
+    R.luck = 100 * (lf - la) / p;                                   // raw net − adjusted net
+    R.tm3 = g("a3f") > 0 ? g("m3f") / g("a3f") : null; R.xtm3 = g("a3f") > 0 ? g("x3f") / g("a3f") : null;
+    R.op3 = g("a3a") > 0 ? g("m3a") / g("a3a") : null; R.xop3 = g("a3a") > 0 ? g("x3a") / g("a3a") : null;
+    R.qf = g("qf") / p; R.qa = g("qa") / p; R.exp = R.qf - R.qa;      // BOOKER talent on floor (net /100)
+    R.vsExp = R.n - R.exp;
+    return R;
+  }
+  const rowHas = (r, i) => r[0] === i || r[1] === i || r[2] === i || r[3] === i || r[4] === i;
+
+  /* ------------------------------------------------------------ player records (leaderboard / chart) */
+  const BK = {};
   (D.players || []).forEach((p) => { if (!p.predictive || p.season === LIVE) BK[p.pid + ":" + p.season] = p; });
-  const bookerOf = (pid, s) => {
-    const p = BK[pid + ":" + s]; if (!p) return {};
+  const bookerOf = (pid, s) => { const p = BK[pid + ":" + s]; if (!p) return {};
     if (s === LIVE) return p.live ? { b: p._lnow, o: p._loff, d: p._ldef, w: p._lwaa } : {};
-    return { b: p.bookerScore, o: p.bookerOff, d: p.bookerDef, w: p.waa };
-  };
-  const RECS = {}, BEST = {};
+    return { b: p.bookerScore, o: p.bookerOff, d: p.bookerDef, w: p.waa }; };
+  const RC = {}, BEST = {};
+  const rkey = (s) => s + "|" + S.mode + "|" + S.garb;
   function recs(s) {
-    if (RECS[s]) return RECS[s];
-    const o = W[s]; if (!o) return [];
-    const V = o.vals, n = V.length, ix = {}; V.forEach((k, i) => (ix[k] = i));
+    const key = rkey(s); if (RC[key]) return RC[key];
+    const o = W[s]; if (!ok(o)) return [];
     const out = [];
     Object.entries(o.teams).forEach(([team, T]) => {
-      T.players.forEach((r) => {
-        const on = r.slice(1, 1 + n), off = r.slice(1 + n), g = (a, k) => a[ix[k]];
-        const rt = (a, adj) => { const p = g(a, "poss"); if (p <= 0) return [null, null];
-          return [100 * (g(a, "pf") - (adj ? g(a, "lf") : 0)) / p, 100 * (g(a, "pa") - (adj ? g(a, "la") : 0)) / p]; };
-        const pct = (a, m, x) => (g(a, x) > 0 ? g(a, m) / g(a, x) : null);
-        const R = { pid: r[0], name: o.names[r[0]] || String(r[0]), team, season: s,
-          possOn: g(on, "poss"), possOff: g(off, "poss") };
-        R.onPct = R.possOn / Math.max(1, R.possOn + R.possOff);
-        [["r", false], ["a", true]].forEach(([k, adj]) => {
-          const [oo, dd] = rt(on, adj), [of, df] = rt(off, adj);
-          R[k + "OOn"] = oo; R[k + "DOn"] = dd; R[k + "NOn"] = num(oo) ? oo - dd : null;
-          R[k + "OOff"] = of; R[k + "DOff"] = df; R[k + "NOff"] = num(of) ? of - df : null;
-          R[k + "OnOff"] = num(R[k + "NOn"]) && num(R[k + "NOff"]) ? R[k + "NOn"] - R[k + "NOff"] : null;
-          R[k + "OnOffO"] = num(oo) && num(of) ? oo - of : null;
-          R[k + "OnOffD"] = num(dd) && num(df) ? df - dd : null;         // + = fewer points allowed
-        });
-        R.luck = num(R.rOnOff) ? R.rOnOff - R.aOnOff : null;
-        R.luckO = num(R.rOnOffO) ? R.rOnOffO - R.aOnOffO : null;
-        R.luckD = num(R.rOnOffD) ? R.rOnOffD - R.aOnOffD : null;
-        R.tm3 = pct(on, "m3f", "a3f"); R.xtm3 = pct(on, "x3f", "a3f");
-        R.op3 = pct(on, "m3a", "a3a"); R.xop3 = pct(on, "x3a", "a3a");
-        R.op3Off = pct(off, "m3a", "a3a"); R.xop3Off = pct(off, "x3a", "a3a");
-        R.tm3Luck = num(R.tm3) ? R.tm3 - R.xtm3 : null;
-        R.op3Luck = num(R.op3) ? R.op3 - R.xop3 : null;
-        R.a3rOn = g(on, "poss") > 0 ? 100 * g(on, "a3a") / g(on, "poss") : null;
-        const b = bookerOf(r[0], s); R.booker = b.b; R.bookerO = b.o; R.bookerD = b.d; R.waa = b.w;
+      const tot = sum(o, T);
+      T.roster.forEach((pid, i) => {
+        const on = sum(o, T, (r) => rowHas(r, i)), off = tot.map((v, k) => v - on[k]);
+        const A = rates(o, on), B = rates(o, off), Ar = rates(o, on, "raw"), Br = rates(o, off, "raw");
+        if (!(A.poss > 0)) return;
+        const R = { pid, name: o.names[pid] || String(pid), team, season: s, possOn: A.poss, possOff: B.poss || 0,
+          onPct: A.poss / (A.poss + (B.poss || 0)), garb: garbPoss(o, T, (r) => rowHas(r, i)) };
+        const d = (a, b, f) => (num(f(a)) && num(f(b)) ? f(a) - f(b) : null);
+        R.aNOn = A.n; R.aNOff = B.n; R.aOOn = A.o; R.aDOn = A.d; R.rNOn = Ar.n; R.rNOff = Br.n;
+        R.aOnOff = d(A, B, (x) => x.n); R.rOnOff = d(Ar, Br, (x) => x.n);
+        R.aOnOffO = d(A, B, (x) => x.o); R.aOnOffD = d(B, A, (x) => x.d);
+        R.rOnOffO = d(Ar, Br, (x) => x.o); R.rOnOffD = d(Br, Ar, (x) => x.d);
+        R.luck = num(R.rOnOff) && num(R.aOnOff) ? R.rOnOff - R.aOnOff : null;
+        R.tm3 = A.tm3; R.xtm3 = A.xtm3; R.op3 = A.op3; R.xop3 = A.xop3;
+        R.tm3Luck = num(A.tm3) ? A.tm3 - A.xtm3 : null; R.op3Luck = num(A.op3) ? A.op3 - A.xop3 : null;
+        R.expOnOff = d(A, B, (x) => x.exp); R.vsExp = num(R.aOnOff) && num(R.expOnOff) ? R.aOnOff - R.expOnOff : null;
+        R.oppQ = d(A, B, (x) => x.qa);
+        const b = bookerOf(pid, s); R.booker = num(b.b) ? b.b : o.booker[pid]; R.bookerO = b.o; R.bookerD = b.d; R.waa = b.w;
+        R.onoff = S.mode === "raw" ? R.rOnOff : R.aOnOff;
         out.push(R);
       });
     });
     const best = {}; out.forEach((R) => { if (!best[R.pid] || R.possOn > best[R.pid].possOn) best[R.pid] = R; });
-    BEST[s] = best;
-    return (RECS[s] = out);
+    BEST[key] = best;
+    return (RC[key] = out);
   }
-  // seasons-ago lookup for the builder's "prev yr" axes (the player's main team that season)
-  const prevRec = (R, o) => (o ? (BEST[R.season + o] || {})[R.pid] : R);
+  const prevRec = (R, o) => (o ? (BEST[rkey(R.season + o)] || {})[R.pid] : R);
 
-  /* ------------------------------------------------------------ metric registry */
-  // [id, label, group, kind, fn(rec)]  kind: num | pct | int | pp (pct-point diff, value is 0-1)
+  /* ------------------------------------------------------------ metric registry (graphic builder) */
   const MET = [
     ["aOnOff", "On/off net, luck-adjusted", "On/off", "num", (r) => r.aOnOff],
     ["rOnOff", "On/off net, raw", "On/off", "num", (r) => r.rOnOff],
@@ -95,25 +123,23 @@
     ["aOnOffD", "Defensive on/off, luck-adj (+ = better)", "On/off", "num", (r) => r.aOnOffD],
     ["rOnOffO", "Offensive on/off, raw", "On/off", "num", (r) => r.rOnOffO],
     ["rOnOffD", "Defensive on/off, raw (+ = better)", "On/off", "num", (r) => r.rOnOffD],
-    ["luckO", "Offensive shooting luck", "On/off", "num", (r) => r.luckO],
-    ["luckD", "Defensive shooting luck (opponents)", "On/off", "num", (r) => r.luckD],
+    ["expOnOff", "Expected on/off from talent on floor (BOOKER)", "Context", "num", (r) => r.expOnOff],
+    ["vsExp", "On/off vs talent-expected (luck-adj)", "Context", "num", (r) => r.vsExp],
+    ["oppQ", "Opponent talent faced, on − off (BOOKER)", "Context", "num", (r) => r.oppQ],
+    ["garb", "Share of his possessions in garbage time", "Context", "pct", (r) => r.garb],
     ["aNOn", "Net rtg ON court, luck-adj", "On / off court", "num", (r) => r.aNOn],
     ["aNOff", "Net rtg OFF court, luck-adj", "On / off court", "num", (r) => r.aNOff],
     ["rNOn", "Net rtg ON court, raw", "On / off court", "num", (r) => r.rNOn],
     ["rNOff", "Net rtg OFF court, raw", "On / off court", "num", (r) => r.rNOff],
     ["aOOn", "Off rtg ON court, luck-adj", "On / off court", "num", (r) => r.aOOn],
     ["aDOn", "Def rtg ON court, luck-adj", "On / off court", "num", (r) => r.aDOn],
-    ["rOOn", "Off rtg ON court, raw", "On / off court", "num", (r) => r.rOOn],
-    ["rDOn", "Def rtg ON court, raw", "On / off court", "num", (r) => r.rDOn],
     ["tm3", "Team 3P% with him on", "Shooting", "pct", (r) => r.tm3],
-    ["xtm3", "Expected team 3P% with him on", "Shooting", "pct", (r) => r.xtm3],
-    ["tm3Luck", "Team 3P% above expected (on)", "Shooting", "pp", (r) => r.tm3Luck],
+    ["xtm3", "Team xFG 3P% with him on", "Shooting", "pct", (r) => r.xtm3],
+    ["tm3Luck", "Team 3P% above xFG (on)", "Shooting", "pp", (r) => r.tm3Luck],
     ["op3", "Opponent 3P% with him on", "Shooting", "pct", (r) => r.op3],
-    ["xop3", "Expected opponent 3P% with him on", "Shooting", "pct", (r) => r.xop3],
-    ["op3Luck", "Opponent 3P% above expected (on)", "Shooting", "pp", (r) => r.op3Luck],
-    ["a3rOn", "Opponent 3PA per 100 (on)", "Shooting", "num", (r) => r.a3rOn],
+    ["xop3", "Opponent xFG 3P% with him on", "Shooting", "pct", (r) => r.xop3],
+    ["op3Luck", "Opponent 3P% above xFG (on)", "Shooting", "pp", (r) => r.op3Luck],
     ["possOn", "Possessions on court", "Volume", "int", (r) => r.possOn],
-    ["possOff", "Possessions off court", "Volume", "int", (r) => r.possOff],
     ["onPct", "Share of team possessions on court", "Volume", "pct", (r) => r.onPct],
     ["booker", "BOOKER (net /100)", "BOOKER model", "num", (r) => r.booker],
     ["bookerO", "BOOKER offense /100", "BOOKER model", "num", (r) => r.bookerO],
@@ -125,111 +151,249 @@
   const show = (kind, v, signed) => !num(v) ? "—" : kind === "pct" ? (100 * v).toFixed(1) + "%" : kind === "pp" ? sgn(100 * v, 1) + " pp"
     : kind === "int" ? Math.round(v).toLocaleString() : signed ? sgn(v, 1) : v.toFixed(1);
   const tick = (kind) => (v) => (kind === "pct" ? Math.round(100 * v) + "%" : kind === "pp" ? sgn(100 * v, 0) : +(+v).toFixed(1));
-  const opts = (sel, filter) => {
-    const L = MET.filter((m) => !filter || filter(m)), groups = Array.from(new Set(L.map((m) => m[2])));
-    return groups.map((g) => `<optgroup label="${esc(g)}">${L.filter((m) => m[2] === g)
-      .map((m) => `<option value="${m[0]}" ${m[0] === sel ? "selected" : ""}>${esc(m[1])}</option>`).join("")}</optgroup>`).join("");
-  };
-
-  /* ------------------------------------------------------------ state */
-  const defMin = (s) => (s >= LIVE ? 250 : 1500);
-  const S = { view: "board", season: LIVE, team: "", adj: true, minPoss: defMin(LIVE), sort: "aOnOff", dir: -1, q: "",
-    x: { m: "rOnOff", o: 0 }, y: { m: "aOnOff", o: 0 }, type: "scatter", cm: "team", c: "luck", size: "", hl: [], topN: 20,
-    ident: true, trend: false, labels: true, avg: true,
-    pTeam: "", pA: null, pB: null };
+  const opts = (sel) => { const groups = Array.from(new Set(MET.map((m) => m[2])));
+    return groups.map((g) => `<optgroup label="${esc(g)}">${MET.filter((m) => m[2] === g)
+      .map((m) => `<option value="${m[0]}" ${m[0] === sel ? "selected" : ""}>${esc(m[1])}</option>`).join("")}</optgroup>`).join(""); };
   const PRESETS = [
     ["raw", "Raw vs luck-adjusted on/off", { x: { m: "rOnOff", o: 0 }, y: { m: "aOnOff", o: 0 }, type: "scatter", ident: true, trend: false }],
+    ["exp", "On/off vs talent-expected", { x: { m: "expOnOff", o: 0 }, y: { m: "aOnOff", o: 0 }, type: "scatter", ident: true, trend: false }],
     ["bk", "Luck-adjusted on/off vs BOOKER", { x: { m: "booker", o: 0 }, y: { m: "aOnOff", o: 0 }, type: "scatter", ident: false, trend: true }],
-    ["od", "Offensive vs defensive on/off (luck-adj)", { x: { m: "aOnOffO", o: 0 }, y: { m: "aOnOffD", o: 0 }, type: "scatter", ident: false, trend: false }],
-    ["op3", "Opponent 3P%: actual vs expected (on court)", { x: { m: "xop3", o: 0 }, y: { m: "op3", o: 0 }, type: "scatter", ident: true, trend: false }],
-    ["lk", "Luck vs raw on/off (who's been lucky)", { x: { m: "rOnOff", o: 0 }, y: { m: "luck", o: 0 }, type: "scatter", ident: false, trend: true }],
-    ["yoy", "Last season vs this season (luck-adj)", { x: { m: "aOnOff", o: -1 }, y: { m: "aOnOff", o: 0 }, type: "scatter", ident: true, trend: true }],
-    ["onoffc", "On-court vs off-court net (luck-adj)", { x: { m: "aNOff", o: 0 }, y: { m: "aNOn", o: 0 }, type: "scatter", ident: true, trend: false }],
-    ["top", "Top luck-adjusted on/off (bars)", { y: { m: "aOnOff", o: 0 }, x: { m: "rOnOff", o: 0 }, type: "bar", ident: false, trend: false }],
-    ["lucky", "Luckiest on/off (bars)", { y: { m: "luck", o: 0 }, x: { m: "rOnOff", o: 0 }, type: "bar", ident: false, trend: false }],
+    ["od", "Offensive vs defensive on/off", { x: { m: "aOnOffO", o: 0 }, y: { m: "aOnOffD", o: 0 }, type: "scatter", ident: false, trend: false }],
+    ["op3", "Opponent 3P%: actual vs xFG", { x: { m: "xop3", o: 0 }, y: { m: "op3", o: 0 }, type: "scatter", ident: true, trend: false }],
+    ["yoy", "Last season vs this season", { x: { m: "aOnOff", o: -1 }, y: { m: "aOnOff", o: 0 }, type: "scatter", ident: true, trend: true }],
+    ["top", "Top luck-adjusted on/off (bars)", { y: { m: "aOnOff", o: 0 }, x: { m: "rOnOff", o: 0 }, type: "bar" }],
+    ["lucky", "Luckiest on/off (bars)", { y: { m: "luck", o: 0 }, x: { m: "rOnOff", o: 0 }, type: "bar" }],
+    ["over", "Most above talent-expected (bars)", { y: { m: "vsExp", o: 0 }, x: { m: "rOnOff", o: 0 }, type: "bar" }],
   ];
 
-  /* ------------------------------------------------------------ render shell */
-  let chart = null, pchart = null;
+  /* ------------------------------------------------------------ shell */
+  let chart = null;
   async function renderWowy() {
     const root = $("#wowy-root"); if (!root) return;
     const s = S.season;
     root.innerHTML = `<p class="note">Loading ${lab(s)}…</p>`;
-    const need = [s]; if (S.view === "build" && [S.x, S.y].some((a) => a.o)) need.push(s - 1);
+    const need = [s]; if (S.view === "chart" && [S.x, S.y].some((a) => a.o)) need.push(s - 1);
     await Promise.all(need.map(load));
-    if (!W[s]) { root.innerHTML = `<p class="note">No WOWY data for ${lab(s)}.</p>`; return; }
+    const o = W[s];
+    if (!ok(o)) { root.innerHTML = `<p class="note">${o ? "This season's lineup file is being rebuilt by the daily refresh; check back shortly." : `No WOWY data for ${lab(s)}.`}</p>`; return; }
     need.forEach(recs);
-    const o = W[s], V = META().validation || {};
-    const teams = Object.keys(o.teams).sort();
+    const V = META().validation || {}, teams = Object.keys(o.teams).sort();
+    if (!o.teams[S.bTeam]) S.bTeam = teams[0];
+    const vr = (k) => (V[k] ? V[k].r : null);
     root.innerHTML = `
-      <p class="wy-dek"><b>With or without you:</b> how a team does with a player on the floor vs. on the bench, from real lineups.
-        <b>Luck-adjusted</b> swaps each three and free throw for the shooter's expected make rate, so a hot or cold shooting stretch
-        (most of it by teammates and opponents) stops counting for or against the player.
-        ${V.n ? `It's the better number: this season's luck-adjusted on/off predicts <i>next</i> season's raw on/off at r = ${V.adj_to_next_raw}, raw predicts it at only r = ${V.raw_to_next_raw}
-        (${V.n.toLocaleString()} player-seasons with ${V.min_poss.toLocaleString()}+ possessions, ${lab(V.seasons[0])} to ${lab(V.seasons[1] - 1)}).` : ""}
-        Raw on/off still mixes in lineup context; for isolated value use <a href="#/leaderboard" class="wy-link" data-go="leaderboard">BOOKER</a>.</p>
+      <p class="wy-dek"><b>With or without you, from real lineups.</b> <b>Luck-adjusted</b> credits every three at its
+        <b>xFG</b> (BOOKER's shot model: location, corner vs above the break, catch-and-shoot vs pull-up, and the shooter's own
+        skill from earlier games only) and every free throw at the shooter's FT%, so hot and cold shooting stops counting for
+        or against whoever was on the floor. Twos stay as they are by default, because defenses really do control them.
+        <b>Garbage time</b> (game already decided: leverage &lt; 0.15) is removed by default.
+        ${vr("all_adj") != null ? `Backtest: luck-adjusted on/off predicts next season's on/off at r = ${vr("all_adj")} vs ${vr("all_raw")} raw;
+        also adjusting twos is worse (${vr("all_all")}), and dropping garbage time doesn't make it more predictive (${vr("comp_adj")}), it just shows competitive minutes
+        (${(V.all_adj.n || 0).toLocaleString()} player-seasons, ${(V.min_poss || 1500).toLocaleString()}+ possessions).` : ""}</p>
       <div class="ex-top wy-top">
-        <div class="conf-toggle wy-views">${[["board", "Leaderboard"], ["build", "Graphic builder"], ["pairs", "Teammate WOWY"]]
+        <div class="conf-toggle wy-views">${[["build", "Lineup builder"], ["combos", "Lineup rankings"], ["board", "Players"], ["chart", "Graphic builder"]]
           .map(([k, l]) => `<button data-wv="${k}" class="${S.view === k ? "on" : ""}">${l}</button>`).join("")}</div>
         <label>Season <select id="wy-season">${SEASONS().map((v) => `<option value="${v}" ${v === s ? "selected" : ""}>${lab(v)}${v === LIVE ? " (so far)" : ""}</option>`).join("")}</select></label>
-        ${S.view !== "pairs" ? `<label>Team <select id="wy-team"><option value="">All</option>${teams.map((t) => `<option ${t === S.team ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-        <label>Min poss on <input id="wy-min" type="number" step="50" min="0" value="${S.minPoss}" style="width:80px"></label>` : ""}
-        ${S.view !== "build" ? `<div class="conf-toggle wy-adj"><button data-adj="1" class="${S.adj ? "on" : ""}">Luck-adjusted</button><button data-adj="0" class="${S.adj ? "" : "on"}">Raw</button></div>` : ""}
+        <label>Shooting <select id="wy-mode">${[["adj", "Luck-adj (3s by xFG + FTs)"], ["all", "Luck-adj (all shots by xFG)"], ["raw", "Raw"]].map(([k, l]) => `<option value="${k}" ${S.mode === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+        <label class="wy-chk"><input type="checkbox" id="wy-garb" ${S.garb ? "checked" : ""}> Remove garbage time</label>
       </div>
       <div id="wy-body"></div>
-      <p class="note wy-foot">${o.ftLuck ? "Luck covers threes and free throws." : "Luck covers threes only for this season (the free-throw shooter feed starts in 2025-26)."}
-        Expected 3P% / FT% = the shooter's own rate over this season and the two before it, shrunk toward the league
-        (${META().k3 || 500} / ${META().kft || 100} attempts at league average; league 3P% ${fx(100 * o.lg3, 1)}%${o.lgFT ? `, FT% ${fx(100 * o.lgFT, 1)}%` : ""}).
-        Possessions = clock time / 28.8 s, as in BOOKER's RAPM. Regular season only.
-        Updated ${esc((o.asOf || "").slice(0, 10))}.</p>`;
+      <p class="note wy-foot">${o.xfg ? "Threes use the xFG model (walk-forward, shooter-specific)." : "xFG trains on earlier seasons' shot charts, so this season falls back to the shooter's 3P% (three seasons, shrunk to the league)."}
+        ${o.ftLuck ? "Free throws: shooter's FT% (three seasons, shrunk)." : "No free-throw luck this season (the shooter feed starts in 2025-26)."}
+        Garbage time: ${fx(100 * o.garbShare, 1)}% of possessions. Talent = the five BOOKER ratings on the floor minus the opponents' five, per 100.
+        Possessions = clock time / 28.8 s. ± ≈ one standard error (170 / √poss). Regular season. Updated ${esc((o.asOf || "").slice(0, 10))}.</p>`;
     $$("[data-wv]").forEach((b) => (b.onclick = () => { S.view = b.dataset.wv; renderWowy(); }));
-    $$("[data-go]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); const t = document.querySelector(`.tab[data-view="${a.dataset.go}"]`); if (t) t.click(); }));
-    $("#wy-season").onchange = (e) => { const ns = +e.target.value; if (S.minPoss === defMin(S.season)) S.minPoss = defMin(ns); S.season = ns; S.pA = S.pB = null; renderWowy(); };
-    if ($("#wy-team")) $("#wy-team").onchange = (e) => { S.team = e.target.value; body(); };
-    if ($("#wy-min")) $("#wy-min").onchange = (e) => { S.minPoss = Math.max(0, +e.target.value || 0); body(); };
-    $$("[data-adj]").forEach((b) => (b.onclick = () => { S.adj = b.dataset.adj === "1"; $$("[data-adj]").forEach((x) => x.classList.toggle("on", x === b)); body(); }));
+    $("#wy-season").onchange = (e) => { const ns = +e.target.value; if (S.minPoss === defMin(S.season)) S.minPoss = defMin(ns); S.season = ns; S.on = []; S.off = []; renderWowy(); };
+    $("#wy-mode").onchange = (e) => { S.mode = e.target.value; body(); };
+    $("#wy-garb").onchange = (e) => { S.garb = e.target.checked; body(); };
     body();
   }
-  const body = () => (S.view === "board" ? board() : S.view === "build" ? builder() : pairs());
-  const rows = () => recs(S.season).filter((R) => R.possOn >= S.minPoss && (!S.team || R.team === S.team));
+  const body = () => (S.view === "board" ? board() : S.view === "chart" ? builder() : S.view === "combos" ? combos() : lineupBuilder());
   const openP = (pid) => window.openPlayer && window.openPlayer(+pid);
+  const last = (n) => { const s = String(n).replace(/ (Jr\.|Sr\.|II|III|IV)$/, ""); const p = s.split(" "); return p.length > 1 ? p.slice(1).join(" ") : s; };
+  const cls = (v) => (num(v) ? (v > 0 ? "pos" : v < 0 ? "neg" : "") : "");
+  const hexA = (h, a) => { h = (h || "#888888").replace("#", ""); return `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},${a})`; };
 
-  /* ------------------------------------------------------------ leaderboard */
-  function board() {
-    const k = S.adj ? "a" : "r";
-    const cols = [
-      ["name", "Player", "text"], ["team", "Team", "text"], ["possOn", "Poss on", "int"], ["onPct", "On %", "pct"],
-      [k + "NOn", "Net on", "num"], [k + "NOff", "Net off", "num"], [k + "OnOff", "On/off", "num1", "Net on − net off"],
-      [k + "OnOffO", "Off on/off", "num1", "Offensive rating on − off"], [k + "OnOffD", "Def on/off", "num1", "Points allowed off − on (+ = better defense on court)"],
-      [S.adj ? "rOnOff" : "aOnOff", S.adj ? "Raw on/off" : "Adj on/off", "num1"], ["luck", "Luck", "num1", "Raw on/off − luck-adjusted: + = shooting luck flattered him"],
-      ["op3", "Opp 3P% on", "pct"], ["op3Luck", "vs exp", "pp", "Opponents' 3P% with him on, minus what those shooters normally make"],
-      ["tm3Luck", "Team 3P% vs exp", "pp", "Teammates' 3P% with him on, minus expected"],
-      ["booker", "BOOKER", "num1", "BOOKER isolated impact /100 (model)"],
-    ];
-    if (!cols.some((c) => c[0] === S.sort)) S.sort = k + "OnOff";
-    const q = S.q.toLowerCase();
-    const R = rows().filter((r) => !q || r.name.toLowerCase().includes(q));
-    const c = cols.find((x) => x[0] === S.sort), txt = c && c[2] === "text";
-    R.sort((a, b) => { const A = a[S.sort], B = b[S.sort];
-      if (txt) return S.dir * String(A).localeCompare(String(B));
-      if (!num(A) || !num(B)) return num(A) ? -1 : num(B) ? 1 : 0;      // blanks last
-      return S.dir * (A - B); });
-    const cell = (r, [key, , kind]) => {
-      const v = r[key];
-      if (key === "name") return `<td class="col-text"><b>${esc(v)}</b></td>`;
-      if (key === "team") return `<td class="col-text">${esc(v)}</td>`;
-      const cls = kind === "num1" || kind === "pp" || /Net|OnOff|luck/.test(key) ? (num(v) ? (key === "luck" || key === "op3Luck" || key === "tm3Luck" ? "" : v > 0 ? "pos" : v < 0 ? "neg" : "") : "") : "";
-      return `<td class="${cls}">${show(kind === "num1" ? "num" : kind, v, kind === "num1" || /N(On|Off)$/.test(key))}</td>`;
-    };
+  /* ------------------------------------------------------------ lineup builder */
+  function lineupBuilder() {
+    const o = W[S.season], teams = Object.keys(o.teams).sort(), T = o.teams[S.bTeam], nm = (p) => o.names[p] || p;
+    const tot = sum(o, T);
+    const share = T.roster.map((pid, i) => [pid, i, sum(o, T, (r) => rowHas(r, i))[0]]).sort((a, b) => b[2] - a[2]);
+    S.on = S.on.filter((p) => T.roster.includes(p)); S.off = S.off.filter((p) => T.roster.includes(p));
+    if (!S.on.length && !S.off.length && share.length > 1) S.on = [share[0][0], share[1][0]];
+    const st = (p) => (S.on.includes(p) ? "on" : S.off.includes(p) ? "off" : "");
     $("#wy-body").innerHTML = `
-      <div class="wy-bar"><input id="wy-q" placeholder="filter players…" value="${esc(S.q)}" autocomplete="off">
-        <span class="muted">${R.length} player-team rows · ${S.adj ? "luck-adjusted" : "raw"} · click a column to sort, a row for the player card</span></div>
-      <div class="table-scroll"><table class="grid wy-table"><thead><tr><th>#</th>${cols.map(([key, l, kind, t]) =>
-        `<th class="${kind === "text" ? "col-text " : ""}sortable-h${S.sort === key ? " on" : ""}" data-k="${key}" ${t ? `title="${esc(t)}"` : ""}>${l}${S.sort === key ? (S.dir < 0 ? " ▾" : " ▴") : ""}</th>`).join("")}</tr></thead>
-        <tbody>${R.slice(0, 400).map((r, i) => `<tr class="clickable" data-pid="${r.pid}"><td class="muted">${i + 1}</td>${cols.map((c) => cell(r, c)).join("")}</tr>`).join("")}</tbody></table></div>`;
-    $$(".wy-table th[data-k]").forEach((th) => (th.onclick = () => { const key = th.dataset.k;
-      if (S.sort === key) S.dir = -S.dir; else { S.sort = key; S.dir = cols.find((x) => x[0] === key)[2] === "text" ? 1 : -1; } board(); }));
-    $$(".wy-table tbody tr").forEach((tr) => (tr.onclick = () => openP(tr.dataset.pid)));
+      <div class="ex-top">
+        <label>Team <select id="wy-bt">${teams.map((t) => `<option ${t === S.bTeam ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <span class="muted">Click a player to cycle <b class="wy-k on">ON</b> → <b class="wy-k off">OFF</b> → either. Two to four players ON shows every with/without split.</span>
+        <button class="ex-tog" id="wy-clear">Clear</button>
+      </div>
+      <div class="wy-roster">${share.filter((x) => x[2] >= 10).map(([pid, , p]) => `<button class="wy-pl ${st(pid)}" data-p="${pid}">${esc(nm(pid))}<small>${Math.round(p).toLocaleString()} poss</small></button>`).join("")}</div>
+      <div id="wy-res"></div>`;
+    $("#wy-bt").onchange = (e) => { S.bTeam = e.target.value; S.on = []; S.off = []; lineupBuilder(); };
+    $("#wy-clear").onclick = () => { S.on = []; S.off = []; $("#wy-res").innerHTML = ""; $$(".wy-pl").forEach((b) => b.classList.remove("on", "off")); };
+    $$(".wy-pl").forEach((b) => (b.onclick = () => { const p = +b.dataset.p;
+      if (S.on.includes(p)) { S.on = S.on.filter((x) => x !== p); S.off.push(p); }
+      else if (S.off.includes(p)) S.off = S.off.filter((x) => x !== p);
+      else { if (S.on.length >= 5) return; S.on.push(p); }
+      lineupBuilder(); }));
+    builderResult(o, T, tot);
+  }
+  // every on/off combination of the first four ON players (16 states max); OFF players off throughout
+  function states(o, T) {
+    const idx = (p) => T.roster.indexOf(p), on = S.on.map(idx), off = S.off.map(idx);
+    const k = Math.min(on.length, 4), out = [];
+    for (let m = (1 << k) - 1; m >= 0; m--) {
+      const inn = on.filter((_, j) => j >= k || m & (1 << j)), out_ = on.filter((_, j) => j < k && !(m & (1 << j))).concat(off);
+      const f = (r) => inn.every((i) => rowHas(r, i)) && out_.every((i) => !rowHas(r, i));
+      const v = sum(o, T, f);
+      out.push({ inn, out: out_, R: rates(o, v), Rr: rates(o, v, "raw"), garb: garbPoss(o, T, f), f });
+    }
+    return out;
+  }
+  function stateName(o, T, s, full) {
+    const nm = (i) => (full ? o.names[T.roster[i]] : last(o.names[T.roster[i]]));
+    const onN = S.on.map((p) => T.roster.indexOf(p));
+    const a = s.inn.map(nm), b = s.out.filter((i) => onN.includes(i)).map(nm);
+    if (!a.length) return onN.length > 1 ? "Neither" : "Without " + b.join(", ");
+    return a.join(" + ") + (b.length ? ` without ${b.join(", ")}` : onN.length > 1 ? " together" : " on");
+  }
+  function builderResult(o, T, tot) {
+    const el = $("#wy-res"); if (!S.on.length && !S.off.length) { el.innerHTML = ""; return; }
+    const ST = states(o, T), team = rates(o, tot), nm = (p) => o.names[p] || p;
+    const hdr = [S.on.length ? S.on.map((p) => nm(p)).join(" + ") : "", S.off.length ? "without " + S.off.map((p) => last(nm(p))).join(", ") : ""].filter(Boolean).join(" · ");
+    const row = (s) => { const R = s.R; if (!(R.poss > 0)) return `<tr><td class="col-text">${esc(stateName(o, T, s))}</td><td colspan="10" class="muted">no possessions</td></tr>`;
+      return `<tr><td class="col-text"><b>${esc(stateName(o, T, s))}</b></td><td>${Math.round(R.poss).toLocaleString()}</td>
+        <td class="${cls(R.n)}"><b>${sgn(R.n)}</b> <small class="muted">±${fx(SE(R.poss), 0)}</small></td><td class="${cls(s.Rr.n)}">${sgn(s.Rr.n)}</td>
+        <td>${fx(R.o)}</td><td>${fx(R.d)}</td><td class="${cls(R.luck)}">${sgn(R.luck)}</td>
+        <td>${show("pct", R.op3)} <small class="muted">${show("pct", R.xop3)}</small></td>
+        <td class="${cls(R.exp)}">${sgn(R.exp)}</td><td class="${cls(R.vsExp)}">${sgn(R.vsExp)}</td><td>${fx(100 * s.garb, 0)}%</td></tr>`; };
+    const agg5 = {};
+    T.lineups.forEach((r) => { if ((S.garb && r[5]) || !ST[0].f(r)) return; const k = r.slice(0, 5).join(",");
+      const v = agg5[k] || (agg5[k] = new Float64Array(NV(o))); for (let j = 0; j < v.length; j++) v[j] += r[6 + j]; });
+    const L5 = Object.entries(agg5).map(([k, v]) => ({ ids: k.split(",").map(Number), R: rates(o, v) })).sort((a, b) => b.R.poss - a.R.poss).slice(0, 12);
+    el.innerHTML = `
+      <div class="wy-head"><div><h3 class="ex-title">${esc(hdr)}</h3>
+        <div class="ex-sub">${S.bTeam} · ${lab(S.season)} · ${esc(MODE_LAB[S.mode])}${S.garb ? " · garbage time removed" : ""} · team overall ${sgn(team.n)} (${Math.round(team.poss).toLocaleString()} poss)</div></div>
+        <button class="ex-tog" id="wy-card">Download card (PNG)</button></div>
+      <div class="table-scroll"><table class="grid wy-st"><thead><tr><th class="col-text">Who's on the floor</th><th>Poss</th><th>Net</th><th>Raw net</th><th>ORtg</th><th>DRtg</th>
+        <th title="Shooting luck: raw net − adjusted net">Luck</th><th title="Opponents' 3P% (xFG-expected in grey)">Opp 3P% <small>(xFG)</small></th>
+        <th title="BOOKER talent on the floor: own five − opponents' five, per 100">Talent</th><th title="Net − talent: what these minutes did beyond who was on the floor">vs talent</th><th>Garbage</th></tr></thead>
+        <tbody>${ST.map(row).join("")}</tbody></table></div>
+      <div class="wy-explain" id="wy-exp"></div>
+      <div class="wy-pair"><div class="wy-pair-chart"><h3 class="sub-head">Net rating by state</h3><div class="wy-pcanvas"><canvas id="wy-pc"></canvas></div></div>
+        <div><h3 class="sub-head">Most-used five-man lineups that match</h3><div class="table-scroll"><table class="grid wy-l5"><thead><tr><th class="col-text">Lineup</th><th>Poss</th><th>Net</th><th>Luck</th><th>Talent</th></tr></thead>
+        <tbody>${L5.map((x) => `<tr><td class="col-text">${x.ids.map((i) => esc(last(o.names[T.roster[i]]))).join(", ")}</td><td>${Math.round(x.R.poss)}</td>
+          <td class="${cls(x.R.n)}">${sgn(x.R.n)}</td><td class="${cls(x.R.luck)}">${sgn(x.R.luck)}</td><td class="${cls(x.R.exp)}">${sgn(x.R.exp)}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">none</td></tr>`}</tbody></table></div></div></div>`;
+    $("#wy-exp").innerHTML = explain(o, T, ST, team);
+    $("#wy-card").onclick = () => card(o, T, ST, team, hdr);
+    drawStates(o, T, ST);
+  }
+  let pchart = null;
+  function drawStates(o, T, ST) {
+    if (pchart) pchart.destroy();
+    const col = TCOL()[S.bTeam] || "#555", X = ST.filter((s) => s.R.poss > 0);
+    pchart = new Chart($("#wy-pc"), { type: "bar",
+      data: { labels: X.map((s) => [stateName(o, T, s), `${Math.round(s.R.poss)} poss`]),
+        datasets: [{ label: "Net per 100", data: X.map((s) => s.R.n), backgroundColor: X.map((s, i) => hexA(col, Math.max(0.25, 0.95 - 0.18 * i))), borderWidth: 0, order: 2 },
+          { label: "Talent-expected", data: X.map((s) => s.R.exp), type: "line", showLine: false, pointStyle: "line", pointRadius: 16, pointBorderWidth: 3, borderColor: "#222", backgroundColor: "#222", order: 1 }] },
+      options: { maintainAspectRatio: false, animation: false, plugins: { legend: { display: true, labels: { boxWidth: 10, font: { size: 11 } } },
+        tooltip: { callbacks: { label: (t) => `${t.dataset.label}: ${sgn(t.raw)}` } } },
+        scales: { y: { title: { display: true, text: "Net per 100" }, grid: { color: "#ececec" } }, x: { grid: { display: false }, ticks: { font: { size: 10.5 } } } } } });
+  }
+  // plain-English explanation: per state, then why the best and worst states differ
+  function explain(o, T, ST, team) {
+    const X = ST.filter((s) => s.R.poss >= 25);
+    if (!X.length) return "";
+    const nmS = (s) => stateName(o, T, s, false), lux = S.mode !== "raw";
+    const lines = X.map((s) => { const R = s.R, bits = [];
+      bits.push(`<b>${esc(nmS(s))}</b> (${Math.round(R.poss).toLocaleString()} poss): <b>${sgn(R.n)}</b>${lux ? ` (raw ${sgn(s.Rr.n)})` : ""}`);
+      bits.push(`the ten players on the floor project to ${sgn(R.exp)} (${esc(S.bTeam)} five ${sgn(R.qf)}, opponents ${sgn(R.qa)}), so these minutes ran <b>${sgn(R.vsExp)}</b> vs that projection${Math.abs(R.vsExp) < SE(R.poss) ? " (within noise)" : ""}`);
+      if (lux && Math.abs(R.luck) >= 1.5 && num(R.op3)) bits.push(`shooting luck ${R.luck > 0 ? "flattered" : "hurt"} the raw number by ${fx(Math.abs(R.luck))} (opponents ${show("pct", R.op3)} from three vs ${show("pct", R.xop3)} xFG; ${esc(S.bTeam)} ${show("pct", R.tm3)} vs ${show("pct", R.xtm3)})`);
+      bits.push(`offense ${fx(R.o)}, defense ${fx(R.d)} (team ${fx(team.o)} / ${fx(team.d)})`);
+      if (s.garb >= 0.08) bits.push(`${fx(100 * s.garb, 0)}% of these minutes were garbage time${S.garb ? ", removed" : ", included"}`);
+      return `<li>${bits.join("; ")}.</li>`; });
+    let why = "";
+    const srt = X.slice().sort((a, b) => b.R.n - a.R.n), best = srt[0], worst = srt[srt.length - 1];
+    if (X.length >= 2 && best !== worst) {
+      const d = best.R.n - worst.R.n, dOpp = worst.R.qa - best.R.qa, dOwn = best.R.qf - worst.R.qf;
+      const dLuck = lux ? (best.Rr.n - best.R.n) - (worst.Rr.n - worst.R.n) : 0;
+      const resid = d - (dOpp + dOwn), se = Math.sqrt(SE(best.R.poss) ** 2 + SE(worst.R.poss) ** 2);
+      const dO = best.R.o - worst.R.o, dD = worst.R.d - best.R.d;
+      const bits = [];
+      if (Math.abs(dOpp) >= 0.8) bits.push(`<b>${sgn(dOpp)}</b> is the opponents: “${esc(nmS(best))}” faced ${dOpp > 0 ? "weaker" : "stronger"} units (opponent talent ${sgn(best.R.qa)} vs ${sgn(worst.R.qa)}), typical of ${dOpp > 0 ? "minutes against benches" : "minutes against starters"}`);
+      if (Math.abs(dOwn) >= 0.8) bits.push(`<b>${sgn(dOwn)}</b> is the ${esc(S.bTeam)} players around them (${sgn(best.R.qf)} vs ${sgn(worst.R.qf)})`);
+      bits.push(`the other <b>${sgn(resid)}</b> is unexplained by talent: it comes ${Math.abs(dO) > Math.abs(dD) ? `mostly on offense (${sgn(dO)} ORtg)` : `mostly on defense (${sgn(dD)} points allowed)`}, and ${Math.abs(resid) > 1.5 * se ? `it's bigger than the noise (± ${fx(se, 0)}), so it looks like a real fit effect` : `it's within the noise for these samples (± ${fx(se, 0)}), so don't read it as proof the combination fails`}`);
+      if (lux && Math.abs(dLuck) >= 1) bits.push(`in raw numbers shooting luck ${dLuck > 0 ? "widens" : "narrows"} the gap by another ${fx(Math.abs(dLuck))}; that part is already removed here`);
+      why = `<p><b>Why “${esc(nmS(best))}” (${sgn(best.R.n)}) beats “${esc(nmS(worst))}” (${sgn(worst.R.n)}) by ${fx(d)}:</b> ${bits.join("; ")}.</p>`;
+    }
+    return `<ul>${lines.join("")}</ul>${why}`;
+  }
+
+  /* ------------------------------------------------------------ lineup rankings */
+  function combos() {
+    const o = W[S.season], teams = Object.keys(o.teams).sort(), N = S.comboN, A = {};
+    const subsets = (arr, k) => { const out = []; const go = (st, acc) => { if (acc.length === k) { out.push(acc.slice()); return; } for (let i = st; i < arr.length; i++) { acc.push(arr[i]); go(i + 1, acc); acc.pop(); } }; go(0, []); return out; };
+    (S.cAll ? teams : [S.bTeam]).forEach((t) => { o.teams[t].lineups.forEach((r) => { if (S.garb && r[5]) return;
+      subsets(r.slice(0, 5).sort((a, b) => a - b), N).forEach((c) => { const k = t + "|" + c.join(","); const v = A[k] || (A[k] = new Float64Array(NV(o))); for (let j = 0; j < v.length; j++) v[j] += r[6 + j]; }); }); });
+    const rows = Object.entries(A).map(([k, v]) => { const [t, ids] = k.split("|"); return { t, ids: ids.split(",").map(Number), T: o.teams[t], R: rates(o, v), Rr: rates(o, v, "raw") }; })
+      .filter((x) => x.R.poss >= S.comboMin);
+    const key = { net: (x) => x.R.n, raw: (x) => x.Rr.n, poss: (x) => x.R.poss, o: (x) => x.R.o, d: (x) => -x.R.d, luck: (x) => x.R.luck, exp: (x) => x.R.exp, vs: (x) => x.R.vsExp }[S.cSort];
+    rows.sort((a, b) => S.cDir * (key(a) - key(b)));
+    const th = (k, l, t) => `<th class="sortable-h${S.cSort === k ? " on" : ""}" data-ck="${k}" ${t ? `title="${t}"` : ""}>${l}${S.cSort === k ? (S.cDir < 0 ? " ▾" : " ▴") : ""}</th>`;
+    $("#wy-body").innerHTML = `
+      <div class="ex-top">
+        <label>Team <select id="wy-ct" ${S.cAll ? "disabled" : ""}>${teams.map((t) => `<option ${t === S.bTeam ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label class="wy-chk"><input type="checkbox" id="wy-call" ${S.cAll ? "checked" : ""}> All teams</label>
+        <div class="conf-toggle">${[2, 3, 4, 5].map((n) => `<button data-cn="${n}" class="${n === N ? "on" : ""}">${n}-man</button>`).join("")}</div>
+        <label>Min poss <input id="wy-cmin" type="number" step="25" min="0" value="${S.comboMin}" style="width:80px"></label>
+        <span class="muted">${rows.length.toLocaleString()} combos · click one to open it in the builder</span>
+      </div>
+      <div class="table-scroll"><table class="grid wy-ctable"><thead><tr><th>#</th><th class="col-text">Players</th>${S.cAll ? "<th>Team</th>" : ""}${th("poss", "Poss")}${th("net", "Net")}${th("raw", "Raw")}
+        ${th("o", "ORtg")}${th("d", "DRtg", "sorted best (lowest) first")}${th("luck", "Luck")}${th("exp", "Talent")}${th("vs", "vs talent")}</tr></thead>
+        <tbody>${rows.slice(0, 300).map((x, i) => `<tr class="clickable" data-t="${x.t}" data-ids="${x.ids.map((j) => x.T.roster[j]).join(",")}"><td class="muted">${i + 1}</td>
+          <td class="col-text">${x.ids.map((j) => esc(last(o.names[x.T.roster[j]]))).join(", ")}</td>${S.cAll ? `<td>${x.t}</td>` : ""}<td>${Math.round(x.R.poss).toLocaleString()}</td>
+          <td class="${cls(x.R.n)}"><b>${sgn(x.R.n)}</b></td><td class="${cls(x.Rr.n)}">${sgn(x.Rr.n)}</td><td>${fx(x.R.o)}</td><td>${fx(x.R.d)}</td>
+          <td class="${cls(x.R.luck)}">${sgn(x.R.luck)}</td><td class="${cls(x.R.exp)}">${sgn(x.R.exp)}</td><td class="${cls(x.R.vsExp)}">${sgn(x.R.vsExp)}</td></tr>`).join("")}</tbody></table></div>`;
+    $("#wy-ct").onchange = (e) => { S.bTeam = e.target.value; combos(); };
+    $("#wy-call").onchange = (e) => { S.cAll = e.target.checked; combos(); };
+    $$("[data-cn]").forEach((b) => (b.onclick = () => { S.comboN = +b.dataset.cn; S.comboMin = { 2: 100, 3: 75, 4: 50, 5: 40 }[S.comboN]; combos(); }));
+    $("#wy-cmin").onchange = (e) => { S.comboMin = Math.max(0, +e.target.value || 0); combos(); };
+    $$(".wy-ctable th[data-ck]").forEach((h) => (h.onclick = () => { const k = h.dataset.ck; if (S.cSort === k) S.cDir = -S.cDir; else { S.cSort = k; S.cDir = -1; } combos(); }));
+    $$(".wy-ctable tbody tr").forEach((tr) => (tr.onclick = () => { S.bTeam = tr.dataset.t; S.on = tr.dataset.ids.split(",").map(Number).slice(0, 4); S.off = []; S.view = "build"; renderWowy(); }));
+  }
+
+  /* ------------------------------------------------------------ player leaderboard */
+  function board() {
+    const raw = S.mode === "raw";
+    const cols = [
+      ["name", "Player", "text"], ["team", "Team", "text"], ["possOn", "Poss on", "int"],
+      [raw ? "rNOn" : "aNOn", "Net on", "s"], [raw ? "rNOff" : "aNOff", "Net off", "s"], ["onoff", "On/off", "s", "Net on − net off"],
+      [raw ? "rOnOffO" : "aOnOffO", "Off", "s", "Offensive rating on − off"], [raw ? "rOnOffD" : "aOnOffD", "Def", "s", "Points allowed off − on (+ = better defense on court)"],
+      [raw ? "aOnOff" : "rOnOff", raw ? "Adj on/off" : "Raw on/off", "s"], ["luck", "Luck", "s", "Raw on/off − luck-adjusted"],
+      ["expOnOff", "Talent", "s", "On/off expected from BOOKER talent on the floor (teammates + opponents)"], ["vsExp", "vs talent", "s", "Luck-adjusted on/off − talent-expected"],
+      ["op3Luck", "Opp 3P vs xFG", "pp"], ["garb", "Garbage", "pct", "Share of his minutes in garbage time"], ["booker", "BOOKER", "s", "BOOKER isolated impact /100"],
+    ];
+    if (!cols.some((c) => c[0] === S.sort)) S.sort = "onoff";
+    const q = S.q.toLowerCase();
+    const R = recs(S.season).filter((r) => r.possOn >= S.minPoss && (!S.team || r.team === S.team) && (!q || r.name.toLowerCase().includes(q)));
+    const c = cols.find((x) => x[0] === S.sort), txt = c && c[2] === "text";
+    R.sort((a, b) => { const A = a[S.sort], B = b[S.sort]; if (txt) return S.dir * String(A).localeCompare(String(B));
+      if (!num(A) || !num(B)) return num(A) ? -1 : num(B) ? 1 : 0; return S.dir * (A - B); });
+    const teams = Object.keys(W[S.season].teams).sort();
+    const cell = (r, [k, , kind]) => kind === "text" ? `<td class="col-text">${k === "name" ? `<b>${esc(r[k])}</b>` : esc(r[k])}</td>`
+      : `<td class="${kind === "s" && k !== "luck" ? cls(r[k]) : ""}">${show(kind === "s" ? "num" : kind, r[k], kind === "s")}</td>`;
+    $("#wy-body").innerHTML = `
+      <div class="wy-bar"><label>Team <select id="wy-team"><option value="">All</option>${teams.map((t) => `<option ${t === S.team ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label>Min poss on <input id="wy-min" type="number" step="50" min="0" value="${S.minPoss}" style="width:80px"></label>
+        <input id="wy-q" placeholder="filter players…" value="${esc(S.q)}" autocomplete="off"><span class="muted">${R.length} rows · click a row to open him in the lineup builder</span></div>
+      <div class="table-scroll"><table class="grid wy-table"><thead><tr><th>#</th>${cols.map(([k, l, kind, t]) =>
+        `<th class="${kind === "text" ? "col-text " : ""}sortable-h${S.sort === k ? " on" : ""}" data-k="${k}" ${t ? `title="${esc(t)}"` : ""}>${l}${S.sort === k ? (S.dir < 0 ? " ▾" : " ▴") : ""}</th>`).join("")}</tr></thead>
+        <tbody>${R.slice(0, 400).map((r, i) => `<tr class="clickable" data-pid="${r.pid}" data-t="${r.team}"><td class="muted">${i + 1}</td>${cols.map((c) => cell(r, c)).join("")}</tr>`).join("")}</tbody></table></div>`;
+    $("#wy-team").onchange = (e) => { S.team = e.target.value; board(); };
+    $("#wy-min").onchange = (e) => { S.minPoss = Math.max(0, +e.target.value || 0); board(); };
+    $$(".wy-table th[data-k]").forEach((th) => (th.onclick = () => { const k = th.dataset.k;
+      if (S.sort === k) S.dir = -S.dir; else { S.sort = k; S.dir = cols.find((x) => x[0] === k)[2] === "text" ? 1 : -1; } board(); }));
+    $$(".wy-table tbody tr").forEach((tr) => (tr.onclick = () => { S.bTeam = tr.dataset.t; S.on = [+tr.dataset.pid]; S.off = []; S.view = "build"; renderWowy(); }));
     const qi = $("#wy-q"); qi.oninput = () => { S.q = qi.value; const p = qi.selectionStart; board(); const n = $("#wy-q"); n.focus(); n.setSelectionRange(p, p); };
   }
 
@@ -238,13 +402,15 @@
     const axis = (k, nm) => `<label class="ex-ax"><span>${nm}</span><span class="ex-pair"><select id="wy-${k}">${opts(S[k].m)}</select>
       <select id="wy-${k}o" class="ex-off" title="which season"><option value="0" ${!S[k].o ? "selected" : ""}>same yr</option><option value="-1" ${S[k].o === -1 ? "selected" : ""}>prev yr</option></select></span></label>`;
     const tog = (k, l) => `<button class="ex-tog${S[k] ? " on" : ""}" data-tg="${k}">${l}</button>`;
-    const names = Array.from(new Set(recs(S.season).map((r) => r.name))).sort();
+    const names = Array.from(new Set(recs(S.season).map((r) => r.name))).sort(), teams = Object.keys(W[S.season].teams).sort();
     $("#wy-body").innerHTML = `
       <div class="ex-top">
         <label class="ex-pre">Preset <select id="wy-pre"><option value="">choose…</option>${PRESETS.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select></label>
         <div class="conf-toggle"><button data-ty="scatter" class="${S.type === "scatter" ? "on" : ""}">Scatter</button><button data-ty="bar" class="${S.type === "bar" ? "on" : ""}">Bars</button></div>
+        <label>Team <select id="wy-team"><option value="">All</option>${teams.map((t) => `<option ${t === S.team ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+        <label>Min poss on <input id="wy-min" type="number" step="50" min="0" value="${S.minPoss}" style="width:80px"></label>
         ${S.type === "bar" ? `<label>Show top <select id="wy-n">${[10, 15, 20, 30, 50].map((n) => `<option ${n === S.topN ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-          <label><input type="checkbox" id="wy-bot" ${S.bottom ? "checked" : ""}> bottom instead</label>` : ""}
+          <label class="wy-chk"><input type="checkbox" id="wy-bot" ${S.bottom ? "checked" : ""}> bottom instead</label>` : ""}
       </div>
       <div class="ex-axes">${S.type === "scatter" ? axis("x", "X axis") : ""}${axis("y", S.type === "bar" ? "Metric" : "Y axis")}
         <label class="ex-ax"><span>Color</span><span class="ex-pair ex-cpair"><select id="wy-cm">
@@ -255,23 +421,22 @@
       <div class="ex-filters"><span class="ex-flab">Highlight</span>${S.hl.map((h, i) => `<span class="ex-chip">${esc(h)}<button data-hx="${i}" title="remove">&times;</button></span>`).join("")}
         <input id="wy-hl" list="wy-hl-list" placeholder="player name…" autocomplete="off"><datalist id="wy-hl-list">${names.map((n) => `<option value="${esc(n)}">`).join("")}</datalist>
         <span class="ex-togs">${S.type === "scatter" ? tog("avg", "Averages") + tog("trend", "Trend") + tog("ident", "y = x") + tog("labels", "Labels") + `<button class="ex-tog" id="wy-swap">Swap</button>` : ""}
-          <button class="ex-tog" id="wy-png" title="Download the chart as a PNG">Download PNG</button></span>
+          <button class="ex-tog" id="wy-png">Download PNG</button></span>
       </div>
       <figure class="ex-fig">
         <figcaption><h3 class="ex-title" id="wy-title"></h3><div class="ex-sub" id="wy-sub"></div><div class="ex-legend" id="wy-legend"></div></figcaption>
         <div class="ex-canvas"><canvas id="wy-canvas"></canvas></div>
         <div class="ex-src"><span id="wy-stats"></span><span>Source: BOOKER · luck-adjusted WOWY</span></div>
       </figure>`;
-    const re = () => renderWowy();
-    $("#wy-pre").onchange = (e) => { const P = PRESETS.find((p) => p[0] === e.target.value); if (!P) return; Object.assign(S, JSON.parse(JSON.stringify(P[2])), { hl: [], size: "" }); re(); };
+    $("#wy-pre").onchange = (e) => { const P = PRESETS.find((p) => p[0] === e.target.value); if (!P) return; Object.assign(S, JSON.parse(JSON.stringify(P[2])), { hl: [], size: "" }); renderWowy(); };
     $$("[data-ty]").forEach((b) => (b.onclick = () => { S.type = b.dataset.ty; builder(); }));
+    $("#wy-team").onchange = (e) => { S.team = e.target.value; draw(); };
+    $("#wy-min").onchange = (e) => { S.minPoss = Math.max(0, +e.target.value || 0); draw(); };
     if ($("#wy-n")) $("#wy-n").onchange = (e) => { S.topN = +e.target.value; draw(); };
     if ($("#wy-bot")) $("#wy-bot").onchange = (e) => { S.bottom = e.target.checked; draw(); };
-    ["x", "y"].forEach((k) => {
-      if (!$(`#wy-${k}`)) return;
-      $(`#wy-${k}`).onchange = (e) => { S[k] = { m: e.target.value, o: S[k].o }; const u = (m) => M[m].kind; S.ident = u(S.x.m) === u(S.y.m) && /OnOff|NOn|NOff|3$/.test(S.x.m + S.y.m) && S.ident; draw(); };
-      $(`#wy-${k}o`).onchange = (e) => { S[k].o = +e.target.value; re(); };
-    });
+    ["x", "y"].forEach((k) => { if (!$(`#wy-${k}`)) return;
+      $(`#wy-${k}`).onchange = (e) => { S[k] = { m: e.target.value, o: S[k].o }; draw(); };
+      $(`#wy-${k}o`).onchange = (e) => { S[k].o = +e.target.value; renderWowy(); }; });
     $("#wy-cm").onchange = (e) => { S.cm = e.target.value; builder(); };
     if ($("#wy-c")) $("#wy-c").onchange = (e) => { S.c = e.target.value; draw(); };
     if ($("#wy-size")) $("#wy-size").onchange = (e) => { S.size = e.target.value; draw(); };
@@ -284,7 +449,6 @@
     draw();
   }
   const offLab = (o) => (o ? ` (${lab(S.season + o)})` : "");
-  const hexA = (h, a) => { h = (h || "#888888").replace("#", ""); return `rgba(${parseInt(h.slice(0, 2), 16)},${parseInt(h.slice(2, 4), 16)},${parseInt(h.slice(4, 6), 16)},${a})`; };
   function ramp(p, a) {
     const lo = [50, 110, 180], mid = [205, 205, 205], hi = [200, 40, 40];
     const t = Math.max(0, Math.min(1, p)), q = t < 0.5 ? t / 0.5 : (t - 0.5) / 0.5, A = t < 0.5 ? lo : mid, B = t < 0.5 ? mid : hi;
@@ -293,8 +457,9 @@
   function draw() {
     const bar = S.type === "bar";
     const hl = S.hl.map((h) => h.toLowerCase()), isHl = (r) => hl.length && hl.some((h) => r.R.name.toLowerCase().includes(h));
-    let P = rows().map((R) => ({ R, x: bar ? 0 : val(S.x.m, R, S.x.o), y: val(S.y.m, R, S.y.o),
-      k: S.cm === "metric" ? val(S.c, R) : null, z: S.size ? val(S.size, R) : null })).filter((p) => num(p.y) && (bar || num(p.x)));
+    let P = recs(S.season).filter((R) => R.possOn >= S.minPoss && (!S.team || R.team === S.team))
+      .map((R) => ({ R, x: bar ? 0 : val(S.x.m, R, S.x.o), y: val(S.y.m, R, S.y.o), k: S.cm === "metric" ? val(S.c, R) : null, z: S.size ? val(S.size, R) : null }))
+      .filter((p) => num(p.y) && (bar || num(p.x)));
     const n = P.length, ky = M[S.y.m].kind, kx = bar ? "num" : M[S.x.m].kind;
     const YL = M[S.y.m].label + offLab(S.y.o), XL = bar ? "" : M[S.x.m].label + offLab(S.x.o);
     const ks = P.map((p) => p.k).filter(num).sort((a, b) => a - b);
@@ -306,16 +471,13 @@
     let stats = "";
     if (bar) {
       P.sort((a, b) => (S.bottom ? a.y - b.y : b.y - a.y));
-      const hlRows = P.filter(isHl);
-      P = P.slice(0, S.topN); hlRows.forEach((h) => { if (!P.includes(h)) P.push(h); });
+      const hlRows = P.filter(isHl); P = P.slice(0, S.topN); hlRows.forEach((h) => { if (!P.includes(h)) P.push(h); });
       $(".ex-canvas").style.height = Math.max(260, 26 * P.length + 60) + "px";
       chart = new Chart($("#wy-canvas"), { type: "bar",
-        data: { labels: P.map((p) => `${p.R.name} (${p.R.team})`), datasets: [{ data: P.map((p) => p.y), backgroundColor: P.map((p) => (hl.length ? (isHl(p) ? fill({ ...p, R: p.R }) : "rgba(180,180,180,.5)") : fill(p))), borderWidth: 0 }] },
+        data: { labels: P.map((p) => `${p.R.name} (${p.R.team})`), datasets: [{ data: P.map((p) => p.y), backgroundColor: P.map((p) => (hl.length && !isHl(p) ? "rgba(180,180,180,.5)" : fill(p))), borderWidth: 0 }] },
         options: { indexAxis: "y", maintainAspectRatio: false, animation: false,
-          plugins: { legend: { display: false }, tooltip: { callbacks: { title: (t) => title(P[t[0].dataIndex]),
-            label: (t) => { const p = P[t.dataIndex]; return [`${YL}: ${show(ky, p.y, true)}`, `Possessions on: ${Math.round(p.R.possOn).toLocaleString()}`]; } } } },
-          scales: { x: { title: { display: true, text: YL, font: { weight: "600" } }, ticks: { callback: tick(ky) }, grid: { color: "#ececec" } },
-                    y: { ticks: { autoSkip: false, font: { size: 11 } }, grid: { display: false } } },
+          plugins: { legend: { display: false }, tooltip: { callbacks: { title: (t) => title(P[t[0].dataIndex]), label: (t) => `${YL}: ${show(ky, P[t.dataIndex].y, true)}` } } },
+          scales: { x: { title: { display: true, text: YL, font: { weight: "600" } }, ticks: { callback: tick(ky) }, grid: { color: "#ececec" } }, y: { ticks: { autoSkip: false, font: { size: 11 } }, grid: { display: false } } },
           onClick: (e, els) => { if (els[0]) openP(P[els[0].index].R.pid); } },
         plugins: [{ id: "wyvals", afterDatasetsDraw(c) { const g = c.ctx, meta = c.getDatasetMeta(0); g.save(); g.font = "600 10.5px " + Chart.defaults.font.family; g.fillStyle = "#333"; g.textBaseline = "middle";
           meta.data.forEach((el, i) => { const v = P[i].y; g.textAlign = v >= 0 ? "left" : "right"; g.fillText(show(ky, v, true), el.x + (v >= 0 ? 4 : -4), el.y); }); g.restore(); } }] });
@@ -341,8 +503,7 @@
         R.map((_, i) => i).sort((a, b) => Math.abs(RES[b]) - Math.abs(RES[a])).slice(0, 8).forEach((i) => lbl.add(i));
         ["x", "y"].forEach((key) => { const o = R.map((_, i) => i).sort((a, b) => R[b][key] - R[a][key]); [o[0], o[o.length - 1]].forEach((i) => i != null && lbl.add(i)); });
       }
-      const guides = { id: "wyguides", beforeDatasetsDraw(c) {
-        if (!S.avg || !n) return;
+      const guides = { id: "wyguides", beforeDatasetsDraw(c) { if (!S.avg || !n) return;
         const g = c.ctx, a = c.chartArea, X = c.scales.x.getPixelForValue(mx), Y = c.scales.y.getPixelForValue(my);
         g.save(); g.strokeStyle = "rgba(0,0,0,.35)"; g.setLineDash([3, 3]); g.lineWidth = 1;
         if (X >= a.left && X <= a.right) { g.beginPath(); g.moveTo(X, a.top); g.lineTo(X, a.bottom); g.stroke(); }
@@ -352,106 +513,90 @@
         const g = c.ctx, meta = c.getDatasetMeta(0), placed = [];
         g.save(); g.font = "600 11px " + Chart.defaults.font.family; g.textBaseline = "middle";
         const hit = (b) => placed.some((p) => b.x < p.x + p.w && b.x + b.w > p.x && b.y < p.y + p.h && b.y + b.h > p.y);
-        [...lbl].forEach((i) => {
-          const pt = meta.data[i]; if (!pt) return;
+        [...lbl].forEach((i) => { const pt = meta.data[i]; if (!pt) return;
           const t = R[i].R.name, w = g.measureText(t).width + 4, h = 13, off = rad(R[i]) + 3;
           const cand = [[pt.x + off, pt.y - h / 2], [pt.x - off - w, pt.y - h / 2], [pt.x - w / 2, pt.y - off - h], [pt.x - w / 2, pt.y + off]];
           const spot = cand.map(([x, y]) => ({ x, y, w, h })).find((b) => !hit(b) && b.x > c.chartArea.left - 2 && b.x + b.w < c.chartArea.right + 30);
           if (!spot && !isHl(R[i])) return;
           const b = spot || { x: cand[0][0], y: cand[0][1], w, h }; placed.push(b);
-          g.fillStyle = "rgba(255,255,255,.85)"; g.fillRect(b.x, b.y, b.w, b.h); g.fillStyle = "#222"; g.fillText(t, b.x + 2, b.y + h / 2);
-        });
+          g.fillStyle = "rgba(255,255,255,.85)"; g.fillRect(b.x, b.y, b.w, b.h); g.fillStyle = "#222"; g.fillText(t, b.x + 2, b.y + h / 2); });
         g.restore(); } };
       chart = new Chart($("#wy-canvas"), { data: { datasets: ds }, plugins: [guides, labels],
         options: { maintainAspectRatio: false, animation: false, layout: { padding: { right: 24, top: 6 } },
-          plugins: { legend: { display: false }, tooltip: { filter: (t) => t.datasetIndex === 0, callbacks: {
-            title: (t) => title(R[t[0].dataIndex]),
-            label: (t) => { const p = R[t.dataIndex]; const out = [`${XL}: ${show(kx, p.x, true)}`, `${YL}: ${show(ky, p.y, true)}`, `Possessions on: ${Math.round(p.R.possOn).toLocaleString()}`];
-              if (S.cm === "metric") out.push(`${M[S.c].label}: ${show(M[S.c].kind, p.k, true)}`); return out; } } } },
+          plugins: { legend: { display: false }, tooltip: { filter: (t) => t.datasetIndex === 0, callbacks: { title: (t) => title(R[t[0].dataIndex]),
+            label: (t) => { const p = R[t.dataIndex]; return [`${XL}: ${show(kx, p.x, true)}`, `${YL}: ${show(ky, p.y, true)}`, `Possessions on: ${Math.round(p.R.possOn).toLocaleString()}`]; } } } },
           scales: { x: { title: { display: true, text: XL, font: { weight: "600" } }, ticks: { callback: tick(kx) }, grid: { color: "#ececec" } },
                     y: { title: { display: true, text: YL, font: { weight: "600" } }, ticks: { callback: tick(ky) }, grid: { color: "#ececec" } } },
           onClick: (e, els) => { const el = els.find((x) => x.datasetIndex === 0); if (el) openP(R[el.index].R.pid); } } });
       stats = n ? `r = ${rr.toFixed(2)}${S.ident ? ` · mean |y − x| ${show(ky, P.reduce((a, p) => a + Math.abs(p.y - p.x), 0) / n)}` : ""}` : "No rows match.";
     }
     $("#wy-title").textContent = bar ? `${S.bottom ? "Lowest" : "Highest"} ${M[S.y.m].label.toLowerCase()}` : `${YL} vs. ${XL}`;
-    $("#wy-sub").textContent = [lab(S.season), S.team || "all teams", `${S.minPoss.toLocaleString()}+ possessions on court`, `${n.toLocaleString()} players`].join(" · ");
+    $("#wy-sub").textContent = [lab(S.season), S.team || "all teams", `${S.minPoss.toLocaleString()}+ possessions`, MODE_LAB[S.mode], S.garb ? "no garbage time" : "", `${n.toLocaleString()} players`].filter(Boolean).join(" · ");
     $("#wy-legend").innerHTML = S.cm === "metric" && ks.length ? `<span>${esc(M[S.c].label)}</span><span class="ex-ramp"><i>${show(M[S.c].kind, ks[0])}</i><b></b><i>${show(M[S.c].kind, ks[ks.length - 1])}</i></span>` : "";
     $("#wy-stats").textContent = stats;
   }
-  // PNG with title + subtitle + source baked in (shareable graphic)
-  function png() {
-    if (!chart) return;
-    const src = chart.canvas, pad = 24, head = 70, foot = 30, r = window.devicePixelRatio || 1;
-    const c = document.createElement("canvas"); c.width = src.width + 2 * pad * r; c.height = src.height + (head + foot) * r;
-    const g = c.getContext("2d"); g.fillStyle = "#fbf9f4"; g.fillRect(0, 0, c.width, c.height);
-    g.scale(r, r); const F = Chart.defaults.font.family;
-    g.fillStyle = "#111"; g.font = `700 20px ${F}`; g.fillText($("#wy-title").textContent, pad, 32);
-    g.fillStyle = "#777"; g.font = `13px ${F}`; g.fillText($("#wy-sub").textContent, pad, 54);
-    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(src, pad * r, head * r);
-    g.scale(r, r); g.fillStyle = "#888"; g.font = `11px ${F}`;
-    g.fillText(`${$("#wy-stats").textContent}   ·   Source: BOOKER luck-adjusted WOWY`, pad, head + src.height / r + 20);
-    const a = document.createElement("a"); a.download = `booker_wowy_${S.season}_${S.y.m}${S.type === "bar" ? "" : "_vs_" + S.x.m}.png`;
-    a.href = c.toDataURL("image/png"); a.click();
-  }
 
-  /* ------------------------------------------------------------ teammate WOWY */
-  function pairs() {
-    const o = W[S.season], teams = Object.keys(o.teams).sort();
-    if (!S.pTeam || !o.teams[S.pTeam]) S.pTeam = S.team && o.teams[S.team] ? S.team : teams[0];
-    const T = o.teams[S.pTeam], PV = o.pairVals, n = PV.length, ix = {}; PV.forEach((k, i) => (ix[k] = i));
-    const nm = (p) => o.names[p] || p;
-    const last = (p) => { const s = String(nm(p)).replace(/ (Jr\.|Sr\.|II|III|IV)$/, ""); return s.split(" ").slice(1).join(" ") || s; };
-    const reg = {}; T.pairs.forEach((r) => { reg[r[0]] = 1; reg[r[1]] = 1; });
-    const RT = recs(S.season).filter((R) => R.team === S.pTeam && reg[R.pid]).sort((a, b) => b.possOn - a.possOn);
-    if (!RT.length) { $("#wy-body").innerHTML = `<p class="note">No qualifying lineups yet.</p>`; return; }
-    if (!RT.some((R) => R.pid === S.pA)) S.pA = RT[0].pid;
-    const net = (st) => { const p = st[ix.poss]; if (p < 1) return null;
-      return 100 * ((st[ix.pf] - (S.adj ? st[ix.lf] : 0)) - (st[ix.pa] - (S.adj ? st[ix.la] : 0))) / p; };
-    const L = T.pairs.filter((r) => r[0] === S.pA || r[1] === S.pA).map((r) => {
-      const flip = r[1] === S.pA, st = [0, 1, 2, 3].map((k) => r.slice(2 + k * n, 2 + (k + 1) * n));
-      const both = st[0], aO = flip ? st[2] : st[1], bO = flip ? st[1] : st[2], none = st[3];
-      return { b: flip ? r[0] : r[1], both, aO, bO, none, nb: net(both), na: net(aO), nB: net(bO), nn: net(none) };
-    }).map((x) => ({ ...x, liftA: num(x.nb) && num(x.nB) ? x.nb - x.nB : null, liftB: num(x.nb) && num(x.na) ? x.nb - x.na : null }))
-      .sort((a, b) => b.both[ix.poss] - a.both[ix.poss]);
-    if (!L.some((x) => x.b === S.pB)) S.pB = L.length ? L[0].b : null;
-    const A = nm(S.pA), a = last(S.pA), pc = (st) => Math.round(st[ix.poss]).toLocaleString();
-    const c = (v) => `<td class="${num(v) ? (v > 0 ? "pos" : v < 0 ? "neg" : "") : ""}">${sgn(v)}</td>`;
-    $("#wy-body").innerHTML = `
-      <div class="ex-top">
-        <label>Team <select id="wy-pt">${teams.map((t) => `<option ${t === S.pTeam ? "selected" : ""}>${t}</option>`).join("")}</select></label>
-        <label>Player <select id="wy-pa">${RT.map((R) => `<option value="${R.pid}" ${R.pid === S.pA ? "selected" : ""}>${esc(R.name)} (${Math.round(R.possOn).toLocaleString()} poss)</option>`).join("")}</select></label>
-        <span class="muted">Teammates with ${o.pairMin}+ possessions on court · net per 100, ${S.adj ? "luck-adjusted" : "raw"}</span>
-      </div>
-      <div class="wy-pair">
-        <div class="wy-pair-chart"><h3 class="sub-head" id="wy-ph"></h3><div class="wy-pcanvas"><canvas id="wy-pc"></canvas></div><p class="note" id="wy-pn"></p></div>
-        <div class="table-scroll"><table class="grid wy-ptable"><thead><tr><th class="col-text">Teammate</th>
-          <th title="possessions with both on">Together<br><small>poss</small></th><th>Together<br><small>net</small></th><th title="${esc(A)} on, teammate off">${esc(a)} only<br><small>net</small></th>
-          <th title="teammate on, ${esc(A)} off">Teammate only<br><small>net</small></th><th>Neither<br><small>net</small></th>
-          <th title="The teammate's lineups: with ${esc(A)} minus without him">${esc(a)} adds<br><small>to teammate</small></th><th title="${esc(A)}'s lineups: with the teammate minus without">Teammate adds<br><small>to ${esc(a)}</small></th></tr></thead>
-          <tbody>${L.map((x) => `<tr class="clickable${x.b === S.pB ? " wy-sel" : ""}${x.both[ix.poss] < 300 ? " wy-thin" : ""}" data-b="${x.b}"><td class="col-text"><b>${esc(nm(x.b))}</b></td>
-            <td>${pc(x.both)}</td>${c(x.nb)}${c(x.na)}${c(x.nB)}${c(x.nn)}${c(x.liftA)}${c(x.liftB)}</tr>`).join("")}</tbody></table></div>
-      </div>`;
-    $("#wy-pt").onchange = (e) => { S.pTeam = e.target.value; S.pA = S.pB = null; pairs(); };
-    $("#wy-pa").onchange = (e) => { S.pA = +e.target.value; S.pB = null; pairs(); };
-    $$(".wy-ptable tbody tr").forEach((tr) => (tr.onclick = () => { S.pB = +tr.dataset.b; pairs(); }));
-    const X = L.find((x) => x.b === S.pB); if (pchart) pchart.destroy(); if (!X) return;
-    const B = nm(X.b), b = last(X.b), states = [[`Together`, X.nb, X.both], [`${a} only`, X.na, X.aO], [`${b} only`, X.nB, X.bO], [`Neither`, X.nn, X.none]];
-    $("#wy-ph").textContent = `${A} × ${B}`;
-    const col = TCOL()[S.pTeam] || "#555";
-    pchart = new Chart($("#wy-pc"), { type: "bar",
-      data: { labels: states.map((s) => [s[0], `${pc(s[2])} poss`]), datasets: [{ data: states.map((s) => s[1]), backgroundColor: states.map((s, i) => hexA(col, [0.95, 0.6, 0.6, 0.3][i])), borderWidth: 0 }] },
-      options: { maintainAspectRatio: false, animation: false, plugins: { legend: { display: false },
-        tooltip: { callbacks: { label: (t) => `Net ${sgn(t.raw)} per 100 (${pc(states[t.dataIndex][2])} poss)` } } },
-        scales: { y: { title: { display: true, text: `Net rating /100${S.adj ? ", luck-adjusted" : ""}` }, grid: { color: "#ececec" } }, x: { grid: { display: false }, ticks: { font: { size: 11 } } } } },
-      plugins: [{ id: "wypv", afterDatasetsDraw(c) { const g = c.ctx, meta = c.getDatasetMeta(0); g.save(); g.font = "700 12px " + Chart.defaults.font.family; g.fillStyle = "#222"; g.textAlign = "center";
-        meta.data.forEach((el, i) => { const v = states[i][1]; if (num(v)) g.fillText(sgn(v), el.x, v >= 0 ? el.y - 6 : el.y + 14); }); g.restore(); } }] });
-    $("#wy-pn").innerHTML = num(X.liftA) && num(X.liftB)
-      ? `Together the ${S.pTeam} are <b>${sgn(X.nb)}</b> per 100. ${esc(b)} without ${esc(a)}: <b>${sgn(X.nB)}</b>, so adding ${esc(a)} to ${esc(b)}'s lineups is worth <b>${sgn(X.liftA)}</b>.
-         ${esc(a)} without ${esc(b)}: <b>${sgn(X.na)}</b>, so adding ${esc(b)} to ${esc(a)}'s lineups is worth <b>${sgn(X.liftB)}</b>.
-         Splits under ~500 possessions are noisy; faded rows have under 300 together.` : "";
+  /* ------------------------------------------------------------ PNG exports */
+  const FONT = () => (window.Chart && Chart.defaults.font.family) || "Helvetica, Arial, sans-serif";
+  const SITE = "reece236.github.io/BOOKER";
+  function save(c, name) { const a = document.createElement("a"); a.download = name; a.href = c.toDataURL("image/png"); a.click(); }
+  function png() {                                    // chart + baked-in title/subtitle/source
+    if (!chart) return;
+    const src = chart.canvas, pad = 28, head = 78, foot = 34, r = src.width / src.clientWidth;
+    const c = document.createElement("canvas"); c.width = src.width + 2 * pad * r; c.height = src.height + (head + foot) * r;
+    const g = c.getContext("2d"); g.fillStyle = "#fbf9f4"; g.fillRect(0, 0, c.width, c.height); g.scale(r, r); const F = FONT();
+    g.fillStyle = "#111"; g.font = `800 22px ${F}`; g.fillText($("#wy-title").textContent, pad, 36);
+    g.fillStyle = "#777"; g.font = `13px ${F}`; g.fillText($("#wy-sub").textContent, pad, 58);
+    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(src, pad * r, head * r); g.scale(r, r);
+    g.fillStyle = "#888"; g.font = `11px ${F}`; const y = head + src.height / r + 22;
+    g.fillText($("#wy-stats").textContent, pad, y); g.textAlign = "right"; g.font = `700 11px ${F}`; g.fillText(`BOOKER · ${SITE}`, src.width / r + pad, y);
+    save(c, `booker_wowy_${S.season}_${S.y.m}${S.type === "bar" ? "" : "_vs_" + S.x.m}.png`);
+  }
+  function wrap(g, text, x, y, w, lh, draw = true) {
+    const words = String(text).split(/\s+/); let line = "", yy = y;
+    words.forEach((wd) => { const t = line ? line + " " + wd : wd; if (g.measureText(t).width > w && line) { if (draw) g.fillText(line, x, yy); line = wd; yy += lh; } else line = t; });
+    if (line && draw) g.fillText(line, x, yy); return yy + lh;
+  }
+  function logo(t) { return new Promise((res) => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = `assets/logos/${t}.svg`; }); }
+  // shareable lineup card: team band + logo, every state's net (bar) with the talent mark, the why
+  async function card(o, T, ST, team, hdr) {
+    const X = ST.filter((s) => s.R.poss > 0), F = FONT(), col = TCOL()[S.bTeam] || "#333";
+    const Wd = 1200, pad = 48, rowH = 66, r = 2;
+    const why = $("#wy-exp p") ? $("#wy-exp p").innerText : "";
+    const meas = document.createElement("canvas").getContext("2d"); meas.font = `17px ${F}`;
+    const whyH = why ? wrap(meas, why, 0, 0, Wd - 2 * pad, 25, false) : 0;
+    const H = 190 + X.length * rowH + 40 + whyH + 70;
+    const c = document.createElement("canvas"); c.width = Wd * r; c.height = H * r;
+    const g = c.getContext("2d"); g.scale(r, r);
+    g.fillStyle = "#fbf9f4"; g.fillRect(0, 0, Wd, H);
+    g.fillStyle = col; g.fillRect(0, 0, Wd, 12);
+    const lg = await logo(S.bTeam); if (lg) g.drawImage(lg, Wd - pad - 90, 34, 90, 90);
+    g.fillStyle = "#111"; g.font = `800 36px ${F}`; const yT = wrap(g, hdr, pad, 74, Wd - 2 * pad - 120, 40);
+    g.fillStyle = "#666"; g.font = `17px ${F}`;
+    g.fillText(`${S.bTeam} · ${lab(S.season)} · ${MODE_LAB[S.mode]}${S.garb ? " · garbage time removed" : ""}`, pad, yT + 4);
+    g.fillText(`Team overall ${sgn(team.n)} per 100 (${Math.round(team.poss).toLocaleString()} possessions)`, pad, yT + 28);
+    const vals = X.flatMap((s) => [s.R.n, s.R.exp]).filter(num), m = Math.max(8, ...vals.map(Math.abs)) * 1.12;
+    const x0 = pad + 470, bw = Wd - pad - x0 - 100, zx = x0 + bw / 2, sc = (v) => (v / m) * (bw / 2);
+    const y0 = Math.max(190, yT + 60);
+    g.strokeStyle = "#bbb"; g.lineWidth = 1; g.beginPath(); g.moveTo(zx, y0 - 8); g.lineTo(zx, y0 + X.length * rowH - 12); g.stroke();
+    X.forEach((s, i) => {
+      const R = s.R, yc = y0 + i * rowH + rowH / 2 - 10;
+      g.textAlign = "left"; g.fillStyle = "#111"; g.font = `700 20px ${F}`; g.fillText(stateName(o, T, s), pad, yc - 2);
+      g.fillStyle = "#777"; g.font = `14px ${F}`;
+      g.fillText(`${Math.round(R.poss).toLocaleString()} poss · ORtg ${fx(R.o)} · DRtg ${fx(R.d)}${S.mode !== "raw" ? ` · raw ${sgn(s.Rr.n)}` : ""} · talent ${sgn(R.exp)}`, pad, yc + 20);
+      g.fillStyle = hexA(col, R.n >= 0 ? 0.92 : 0.5); const w = sc(R.n); g.fillRect(w >= 0 ? zx : zx + w, yc - 17, Math.abs(w), 32);
+      if (num(R.exp)) { g.fillStyle = "#111"; g.fillRect(zx + sc(R.exp) - 2, yc - 23, 4, 44); }
+      g.fillStyle = "#111"; g.font = `800 26px ${F}`; g.fillText(sgn(R.n), x0 + bw + 16, yc + 9);
+    });
+    let y = y0 + X.length * rowH + 4;
+    g.fillStyle = "#777"; g.font = `13px ${F}`; g.textAlign = "left";
+    g.fillText("Bar = net per 100 possessions.   Black tick = what the ten players on the floor project to (BOOKER, own five − opponents).", pad, y);
+    y += 36; g.fillStyle = "#222"; g.font = `17px ${F}`; if (why) wrap(g, why, pad, y, Wd - 2 * pad, 25);
+    g.fillStyle = "#999"; g.font = `13px ${F}`; g.fillText("Luck-adjusted: threes at xFG (shot + shooter), free throws at FT%. Noise ≈ ±170/√poss.", pad, H - 28);
+    g.textAlign = "right"; g.fillStyle = col; g.font = `800 16px ${F}`; g.fillText(`BOOKER · ${SITE}`, Wd - pad, H - 28);
+    save(c, `booker_lineup_${S.bTeam}_${S.season}_${S.on.map((p) => last(o.names[p])).join("_")}.png`.replace(/[^\w.-]+/g, ""));
   }
 
   window.renderWowy = renderWowy;
-  // preload meta (validation numbers) and the live season so the first open is instant
   load(LIVE);
 })();

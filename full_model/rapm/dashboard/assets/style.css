@@ -857,3 +857,15 @@ tr.rl-row:hover{background:#f7f7f7}
 .wy-foot{margin-top:18px}
 @media (max-width:900px){ .wy-pair{grid-template-columns:1fr} }
 @media (max-width:640px){ .wy-bar input{min-width:0; width:100%} .wy-pcanvas{height:240px} }
+.wy-chk{flex-direction:row !important; align-items:center; gap:6px !important; text-transform:none !important; font-size:13px !important; letter-spacing:0 !important; color:var(--ink-2) !important}
+.wy-roster{display:flex; flex-wrap:wrap; gap:6px; margin:6px 0 16px}
+.wy-pl{display:inline-flex; flex-direction:column; align-items:flex-start; gap:1px; padding:6px 10px; border:1px solid var(--rule-dk); background:var(--paper); cursor:pointer; font:inherit; font-size:13px; font-weight:600; color:var(--ink)}
+.wy-pl small{font-weight:400; font-size:10.5px; color:var(--muted)}
+.wy-pl.on{background:#127a3e; border-color:#127a3e; color:#fff} .wy-pl.on small{color:#d8f0e0}
+.wy-pl.off{background:#b23a3a; border-color:#b23a3a; color:#fff; text-decoration:line-through} .wy-pl.off small{color:#f3d6d6}
+.wy-k{padding:1px 5px; color:#fff; font-size:11px} .wy-k.on{background:#127a3e} .wy-k.off{background:#b23a3a}
+.wy-head{display:flex; justify-content:space-between; align-items:flex-end; gap:12px; flex-wrap:wrap; margin-bottom:8px}
+.wy-explain{max-width:980px; font-size:14px; line-height:1.55; margin:14px 0 6px}
+.wy-explain ul{margin:0 0 8px; padding-left:18px} .wy-explain li{margin-bottom:4px}
+.wy-explain p{background:var(--panel-2); padding:10px 14px; border-left:3px solid var(--ink)}
+.wy-st td,.wy-l5 td,.wy-ctable td{font-variant-numeric:tabular-nums}
