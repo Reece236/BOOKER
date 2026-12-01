@@ -385,7 +385,8 @@ def fit_vectors(season):
         m = lf.load_model()
         if m is None:
             return {}, None
-        Z = lf.skills(season - 1)
+        tracked = Path(__file__).resolve().parent / f"lineup_fit_skills_{season - 1}.csv"
+        Z = pd.read_csv(tracked, index_col=0) if tracked.exists() else lf.skills(season - 1)
         return {int(p): Z.loc[p, m["feats"]].to_numpy(float) for p in Z.index}, m
     except Exception as e:                      # noqa: BLE001
         print("  lineup fit unavailable:", e)
