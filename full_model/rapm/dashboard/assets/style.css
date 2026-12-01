@@ -875,3 +875,7 @@ tr.rl-row:hover{background:#f7f7f7}
 .wy-warn{border-left:3px solid #c98a1b; padding-left:10px}
 .wy-dtable td{font-variant-numeric:tabular-nums}
 @media (max-width:640px){ .wy-syn{grid-template-columns:1fr} }
+.wy-finder{margin:4px 0 14px; font-size:14px} .wy-finder summary{cursor:pointer; font-weight:700}
+.wy-fcols{display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-top:8px} .wy-fcols h4{margin:0 0 4px; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted)}
+.wy-fcols ol{margin:0; padding-left:20px} .wy-fcols li{margin-bottom:3px}
+@media (max-width:640px){ .wy-fcols{grid-template-columns:1fr} }

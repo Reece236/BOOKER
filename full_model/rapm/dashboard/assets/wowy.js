@@ -41,7 +41,7 @@
   /* ------------------------------------------------------------ state */
   const defMin = (s) => (s >= LIVE ? 250 : 1500);
   const S = { view: "build", season: LIVE, team: "", mode: "adj", garb: true, minPoss: defMin(LIVE), sort: "onoff", dir: -1, q: "",
-    bTeam: "PHO", on: [], off: [], comboN: 2, comboMin: 100, cSort: "vs", dMin: 250, dSort: "syn", dDir: -1, dTeam: "", cDir: -1, cAll: false,
+    bTeam: "PHO", on: [], off: [], comboN: 2, comboMin: 100, cSort: "vs", dMin: 250, dSort: "fit", dDir: -1, dTeam: "", cDir: -1, cAll: false,
     x: { m: "rOnOff", o: 0 }, y: { m: "aOnOff", o: 0 }, type: "scatter", cm: "team", c: "luck", size: "", hl: [], topN: 20, bottom: false,
     ident: true, trend: false, labels: true, avg: true };
   const MODE_LAB = { raw: "raw", adj: "luck-adjusted (3PA by xFG + FT)", all: "luck-adjusted, all shots by xFG" };
@@ -70,19 +70,36 @@
     R.tm3 = g("a3f") > 0 ? g("m3f") / g("a3f") : null; R.xtm3 = g("a3f") > 0 ? g("x3f") / g("a3f") : null;
     R.op3 = g("a3a") > 0 ? g("m3a") / g("a3a") : null; R.xop3 = g("a3a") > 0 ? g("x3a") / g("a3a") : null;
     R.qf = g("qf") / p; R.qa = g("qa") / p; R.home = ix.hm != null ? g("hm") / p : 0;
-    R.exp = CAL.k * (R.qf - R.qa) + CAL.hca * R.home;               // calibrated 10-player expectation (net /100)
+    R.fitOwn = ix.ff != null ? g("ff") / p : 0; R.fitOpp = ix.fa != null ? g("fa") / p : 0; R.fit = R.fitOwn - R.fitOpp;
+    R.exp = CAL.k * (R.qf - R.qa) + CAL.hca * R.home + R.fit;        // talent + home court + lineup fit (net /100)
     R.vsExp = R.n - R.exp;                                          // synergy: beyond what the ten players predict
     R.syn = shrink(R.vsExp, p, CAL.tau2_row);                       // shrunk for sample size
     R.se = SE(p);
     return R;
   }
+  // latent lineup fit (forecast/lineup_fit.py): x_a' S x_b per pair from skill profiles, pts/100, validated walk-forward
+  let FIT = null;
+  const FLAB = { three_rate: "3PA rate", true_3p: "3P%", rim_rate: "rim pressure", true_rim: "rim finishing", self_create: "self-creation",
+    ast36: "passing", reb36: "rebounding", blk36: "shot blocking", stl36: "steals", tov_pct: "turnovers", fta36: "foul drawing", usage: "usage",
+    height_in: "size", def_interior: "interior D", def_perimeter: "perimeter D", off_gravity: "off-ball gravity" };
+  const fx_ = (p) => (FIT && FIT.X[p]) || null;
+  function pairFit(a, b) { const xa = fx_(a), xb = fx_(b); if (!xa || !xb) return null; const Sm = FIT.S; let v = 0;
+    for (let k = 0; k < xa.length; k++) { if (!xa[k]) continue; for (let l = 0; l < xb.length; l++) v += xa[k] * Sm[k][l] * xb[l]; } return v; }
+  // biggest skill pairings behind a pair's fit, worded from A's side: "high usage × low usage"
+  function fitDrivers(a, b, n = 3, sign = 0) { const xa = fx_(a), xb = fx_(b); if (!xa || !xb) return []; const T = {};
+    for (let k = 0; k < xa.length; k++) for (let l = 0; l < xb.length; l++) { const v = xa[k] * FIT.S[k][l] * xb[l]; if (!v) continue;
+      const key = k <= l ? k + "|" + l : l + "|" + k, t = T[key] || (T[key] = { v: 0, best: 0, k, l }); t.v += v; if (Math.abs(v) > Math.abs(t.best)) { t.best = v; t.k = k; t.l = l; } }
+    const f = FIT.feats, hl = (z) => (z >= 0.5 ? "high " : z <= -0.5 ? "low " : "average ");
+    return Object.values(T).filter((t) => !sign || t.v * sign > 0).sort((x, y) => Math.abs(y.v) - Math.abs(x.v)).slice(0, n)
+      .map((t) => ({ v: t.v, txt: `${hl(xa[t.k])}${FLAB[f[t.k]] || f[t.k]} × ${hl(xb[t.l])}${FLAB[f[t.l]] || f[t.l]}` })); }
+  const groupFit = (ids) => { let v = 0, ok = false; for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) { const f = pairFit(ids[i], ids[j]); if (num(f)) { v += f; ok = true; } } return ok ? v : null; };
   const rowHas = (r, i) => r[0] === i || r[1] === i || r[2] === i || r[3] === i || r[4] === i;
   // residual points of one lineup row vs the calibrated ten-player expectation, under the current mode
   function rowResid(o, r) {
     const ix = {}; o.vals.forEach((k, i) => (ix[k] = 6 + i));
     const p = r[ix.poss], two = S.mode === "all", adj = S.mode !== "raw";
     const lf = adj ? r[ix.l3f] + r[ix.lftf] + (two ? r[ix.l2f] : 0) : 0, la = adj ? r[ix.l3a] + r[ix.lfta] + (two ? r[ix.l2a] : 0) : 0;
-    const exp = (CAL.k * (r[ix.qf] - r[ix.qa]) + CAL.hca * (ix.hm != null ? r[ix.hm] : 0)) / 100;
+    const exp = (CAL.k * (r[ix.qf] - r[ix.qa]) + CAL.hca * (ix.hm != null ? r[ix.hm] : 0) + (ix.ff != null ? r[ix.ff] - r[ix.fa] : 0)) / 100;
     return [p, (r[ix.pf] - lf) - (r[ix.pa] - la) - exp];
   }
   // pair synergy for every roster pair of team T: does B's presence change how A's lineups do vs expectation?
@@ -119,6 +136,7 @@
     const key = rkey(s); if (RC[key]) return RC[key];
     const o = W[s]; if (!ok(o)) return [];
     if (o.cal) CAL = o.cal;
+    FIT = o.fit || null;
     const out = [];
     Object.entries(o.teams).forEach(([team, T]) => {
       const tot = sum(o, T);
@@ -141,8 +159,11 @@
         const b = bookerOf(pid, s); R.booker = num(b.b) ? b.b : o.booker[pid]; R.bookerO = b.o; R.bookerD = b.d; R.waa = b.w;
         R.onoff = S.mode === "raw" ? R.rOnOff : R.aOnOff;
         R.synOn = A.syn; R.synOnRaw = A.vsExp;
-        const mine = pairSyn(o, T, team, 150).filter((x) => x.a === pid || x.b === pid).map((x) => ({ p: x.a === pid ? x.b : x.a, v: x.syn, z: x.syn / x.se, se: x.se }));
-        if (mine.length) { mine.sort((x, y) => y.z - x.z); R.bestFit = mine[0]; R.worstFit = mine[mine.length - 1]; R.bestFitV = mine[0].v; R.worstFitV = mine[mine.length - 1].v; }
+        const shared = T.roster.map((q, j) => [q, j]).filter(([q]) => q !== pid).map(([q, j]) => ({ p: q, v: pairFit(pid, q), poss: sum(o, T, (r) => rowHas(r, i) && rowHas(r, j))[0] }))
+          .filter((x) => num(x.v) && x.poss >= 50);
+        if (shared.length) { shared.sort((x, y) => y.v - x.v); R.bestFit = shared[0]; R.worstFit = shared[shared.length - 1]; R.bestFitV = shared[0].v; R.worstFitV = shared[shared.length - 1].v;
+          R.avgFit = shared.reduce((a2, x) => a2 + x.v * x.poss, 0) / shared.reduce((a2, x) => a2 + x.poss, 0); }
+        R.fitOn = A.fitOwn;
         out.push(R);
       });
     });
@@ -162,8 +183,10 @@
     ["rOnOffO", "Offensive on/off, raw", "On/off", "num", (r) => r.rOnOffO],
     ["rOnOffD", "Defensive on/off, raw (+ = better)", "On/off", "num", (r) => r.rOnOffD],
     ["synOnRaw", "His lineups vs 10-player expectation", "Synergy", "num", (r) => r.synOnRaw],
-    ["bestFitV", "Best teammate fit (pair synergy, 150+ poss per split)", "Synergy", "num", (r) => r.bestFitV],
-    ["worstFitV", "Worst teammate fit (pair synergy, 150+ poss per split)", "Synergy", "num", (r) => r.worstFitV],
+    ["fitOn", "Lineup fit of his on-court units (skills model, /100)", "Fit", "num", (r) => r.fitOn],
+    ["avgFit", "Average predicted fit with his teammates (minutes-weighted)", "Fit", "num", (r) => r.avgFit],
+    ["bestFitV", "Best predicted teammate fit", "Fit", "num", (r) => r.bestFitV],
+    ["worstFitV", "Worst predicted teammate fit", "Fit", "num", (r) => r.worstFitV],
     ["expOnOff", "Expected on/off from the ten players (BOOKER)", "Synergy", "num", (r) => r.expOnOff],
     ["vsExp", "On/off vs expected", "Synergy", "num", (r) => r.vsExp],
     ["oppQ", "Opponent talent faced, on − off (BOOKER)", "Context", "num", (r) => r.oppQ],
@@ -219,6 +242,7 @@
     const o = W[s];
     if (!ok(o)) { root.innerHTML = `<p class="note">${o ? "This season's lineup file is being rebuilt by the daily refresh; check back shortly." : `No WOWY data for ${lab(s)}.`}</p>`; return; }
     if (o.cal) CAL = o.cal;
+    FIT = o.fit || null;
     need.forEach(recs);
     const V = META().validation || {}, teams = Object.keys(o.teams).sort();
     if (!o.teams[S.bTeam]) S.bTeam = teams[0];
@@ -307,7 +331,7 @@
     const hdr = [S.on.length ? S.on.map((p) => nm(p)).join(" + ") : "", S.off.length ? "without " + S.off.map((p) => last(nm(p))).join(", ") : ""].filter(Boolean).join(" · ");
     const row = (s) => { const R = s.R; if (!(R.poss > 0)) return `<tr><td class="col-text">${esc(stateName(o, T, s))}</td><td colspan="10" class="muted">no possessions</td></tr>`;
       return `<tr><td class="col-text"><b>${esc(stateName(o, T, s))}</b></td><td>${Math.round(R.poss).toLocaleString()}</td>
-        <td class="${cls(R.n)}">${sgn(R.n)}</td><td class="${cls(R.exp)}">${sgn(R.exp)}</td>
+        <td class="${cls(R.n)}">${sgn(R.n)}</td><td class="${cls(R.exp)}">${sgn(R.exp)}</td><td class="${cls(R.fit)}">${sgn(R.fit)}</td>
         <td class="${cls(R.vsExp)}"><b>${sgn(R.vsExp)}</b> <small class="muted">±${fx(R.se, 0)}</small></td>
         <td class="${cls(s.Rr.n)}">${sgn(s.Rr.n)}</td><td>${fx(R.o)}</td><td>${fx(R.d)}</td><td class="${cls(R.luck)}">${sgn(R.luck)}</td>
         <td>${show("pct", R.op3)} <small class="muted">${show("pct", R.xop3)}</small></td><td>${fx(100 * s.garb, 0)}%</td></tr>`; };
@@ -319,9 +343,10 @@
       <div class="wy-head"><div><h3 class="ex-title">${esc(hdr)}</h3>
         <div class="ex-sub">${S.bTeam} · ${lab(S.season)} · ${esc(MODE_LAB[S.mode])}${S.garb ? " · garbage time removed" : ""} · team overall ${sgn(team.n)} (${Math.round(team.poss).toLocaleString()} poss)</div></div>
         <button class="ex-tog" id="wy-card">Download card (PNG)</button></div>
-      ${pairBox(o, T)}
+      ${pairBox(o, T)}${fitFinder(o)}
       <div class="table-scroll"><table class="grid wy-st"><thead><tr><th class="col-text">Who's on the floor</th><th>Poss</th><th>Net</th>
-        <th title="What the ten players on the floor (BOOKER, calibrated) + home court predict, per 100">Expected</th>
+        <th title="What the ten players on the floor predict: BOOKER talent (calibrated) + home court + lineup fit, per 100">Expected</th>
+        <th title="The lineup-fit part of Expected: own five's fit − opponents' five's fit (skills model)">of which fit</th>
         <th title="Net − expected: how these minutes did beyond the ten players' individual ratings (± one standard error)">vs expected</th>
         <th>Raw net</th><th>ORtg</th><th>DRtg</th><th title="Shooting luck: raw net − adjusted net">Luck</th><th title="Opponents' 3P% (xFG-expected in grey)">Opp 3P% <small>(xFG)</small></th><th>Garbage</th></tr></thead>
         <tbody>${ST.map(row).join("")}</tbody></table></div>
@@ -346,6 +371,20 @@
         tooltip: { callbacks: { label: (t) => `${t.dataset.label}: ${sgn(t.raw)}` } } },
         scales: { y: { title: { display: true, text: "Net per 100" }, grid: { color: "#ececec" } }, x: { grid: { display: false }, ticks: { font: { size: 10.5 } } } } } });
   }
+  // league-wide best / worst fits for the first ON player (trade ideas)
+  function fitFinder(o) {
+    if (!FIT || !S.on.length) return "";
+    const p0 = S.on[0], recsS = recs(S.season).filter((r) => r.possOn >= 150 && r.pid !== p0);
+    const seen = new Set(), L = [];
+    recsS.sort((a, b) => b.possOn - a.possOn).forEach((r) => { if (seen.has(r.pid)) return; seen.add(r.pid); const v = pairFit(p0, r.pid); if (num(v)) L.push({ r, v }); });
+    if (!L.length) return "";
+    L.sort((a, b) => b.v - a.v);
+    const li = (x) => `<li><b>${esc(x.r.name)}</b> <small class="muted">${x.r.team}</small> <span class="${cls(x.v)}">${sgn(x.v, 2)}</span>
+      <small class="muted">${fitDrivers(p0, x.r.pid, 1, Math.sign(x.v)).map((d) => esc(d.txt)).join("")}</small></li>`;
+    const nm = last(o.names[p0] || p0);
+    return `<details class="wy-finder"><summary>Who fits best with ${esc(nm)}, league-wide (predicted fit per 100 when sharing the floor)</summary>
+      <div class="wy-fcols"><div><h4>Best fits</h4><ol>${L.slice(0, 10).map(li).join("")}</ol></div><div><h4>Worst fits</h4><ol>${L.slice(-8).reverse().map(li).join("")}</ol></div></div></details>`;
+  }
   // the pair-synergy headline for the ON players (every pair among them)
   function pairBox(o, T) {
     if (S.on.length < 2) return "";
@@ -354,15 +393,24 @@
       const a = S.on[i], b = S.on[j], x = all.find((q) => (q.a === a && q.b === b) || (q.a === b && q.b === a)); if (!x) continue;
       const flip = x.a !== a, rA = flip ? [x.rt[0], x.rt[2], x.rt[1], x.rt[3]] : x.rt, ps = flip ? [x.ps[0], x.ps[2], x.ps[1], x.ps[3]] : x.ps;
       const thin = Math.min(...ps) < 150;
-      out.push(`<div class="wy-syn"><div class="wy-syn-n ${cls(x.syn)}">${sgn(x.syn)}<small>pair synergy ± ${fx(x.se, 0)}</small></div>
+      const pf = pairFit(a, b), dr = fitDrivers(a, b);
+      if (num(pf)) out.push(`<div class="wy-syn"><div class="wy-syn-n ${cls(pf)}">${sgn(pf, 2)}<small>predicted fit / 100</small></div>
+        <div><b>${esc(nm(a))} × ${esc(nm(b))} fit</b> (from their ${FIT.skillSeason - 1}-${String(FIT.skillSeason).slice(2)} skill profiles): sharing the floor is worth <b>${sgn(pf, 2)}</b> per 100 beyond their individual ratings.
+        Biggest drivers: ${dr.map((d) => `${esc(d.txt)} (${sgn(d.v, 2)})`).join(", ")}. This is the part that held up out of sample (see the note below), and it is already inside “Expected”.</div></div>`);
+      out.push(`<div class="wy-syn"><div class="wy-syn-n ${cls(x.syn)}">${sgn(x.syn)}<small>observed pair synergy ± ${fx(x.se, 0)}</small></div>
         <div><b>${esc(nm(a))} × ${esc(nm(b))}</b>: ${esc(nm(a))}'s lineups run <b>${sgn(rA[0])}</b> vs expectation with ${esc(nm(b))} on and <b>${sgn(rA[1])}</b> with him off,
         so ${esc(nm(b))} adds <b>${sgn(rA[0] - rA[1])}</b> to them beyond the ratings. Without ${esc(nm(a))}, ${esc(nm(b))}'s lineups run ${sgn(rA[2])} vs ${sgn(rA[3])} when neither plays
         (${sgn(rA[2] - rA[3])}). The difference, <b>${sgn(x.syn)}</b>, is what they did <i>together</i> beyond both ratings${thin ? "; one of the four splits is under 150 possessions" : ""}.
         ${Math.abs(x.syn) < 2 * x.se ? `That's inside the noise (± ${fx(x.se, 0)}).` : `That's outside the usual noise (± ${fx(x.se, 0)}), but see the note below.`}</div></div>`);
     }
     const V = (META().validation || {}).synergy;
-    return out.length ? `<div class="wy-synbox">${out.join("")}<p class="note">${synNote(V)}</p></div>` : "";
+    return out.length ? `<div class="wy-synbox">${out.join("")}<p class="note">${fitNote()} ${synNote(V)}</p></div>` : "";
   }
+  const fitNote = () => `<b>Lineup fit</b> is a latent model: each player's skill profile (last season's shooting, rim pressure, creation, passing, usage, off-ball gravity, size, defense)
+    maps to a small vector, and two teammates' fit is the interaction of their vectors, learned from every stint 2018-19 to 2025-26.
+    Pre-registered walk-forward test (learn on earlier seasons, test on the next): it explains real lineup results in all six held-out seasons,
+    pooled β = 0.52 [0.46, 0.59] (shown already scaled by that β). Same-type redundancy hurts (two high-usage players, two off-ball-gravity players, two primary passers, two bigs);
+    high usage next to off-ball gravity / shooting, rim pressure with interior defense, and creators with passers help. Opponent matchup terms did not hold up and are not used.`;
   const synNote = (V) => V && V.n ? `Backtest: pair synergy measured this way does not repeat. Across ${V.n.toLocaleString()} teammate pairs (2014-15 to 2025-26, 150+ possessions in every split)
     a pair's synergy one season has r = ${V.yoy_r} with the same pair's next season, and still ~0 for pairs with 1,000+ possessions in every split. Read it as what happened, not as fit that will carry forward;
     the part that does carry forward is the expectation (who was on the floor).` : "";
@@ -373,7 +421,7 @@
     const nmS = (s) => stateName(o, T, s, false), lux = S.mode !== "raw";
     const lines = X.map((s) => { const R = s.R, bits = [];
       bits.push(`<b>${esc(nmS(s))}</b> (${Math.round(R.poss).toLocaleString()} poss): <b>${sgn(R.n)}</b> per 100 against an expected <b>${sgn(R.exp)}</b>
-        (${esc(S.bTeam)} five ${sgn(R.qf)}, opponents ${sgn(R.qa)}) → <b>${sgn(R.vsExp)}</b> vs expectation, ± ${fx(R.se, 0)}${Math.abs(R.vsExp) < R.se ? " (within noise)" : ""}`);
+        (${esc(S.bTeam)} five ${sgn(R.qf)}, opponents ${sgn(R.qa)}, lineup fit ${sgn(R.fitOwn)} vs ${sgn(R.fitOpp)}) → <b>${sgn(R.vsExp)}</b> vs expectation, ± ${fx(R.se, 0)}${Math.abs(R.vsExp) < R.se ? " (within noise)" : ""}`);
       if (lux && Math.abs(R.luck) >= 1.5 && num(R.op3)) bits.push(`shooting luck ${R.luck > 0 ? "flattered" : "hurt"} the raw number by ${fx(Math.abs(R.luck))} (opponents ${show("pct", R.op3)} from three vs ${show("pct", R.xop3)} xFG; ${esc(S.bTeam)} ${show("pct", R.tm3)} vs ${show("pct", R.xtm3)}), already removed`);
       bits.push(`offense ${fx(R.o)}, defense ${fx(R.d)} (team ${fx(team.o)} / ${fx(team.d)})`);
       if (s.garb >= 0.08) bits.push(`${fx(100 * s.garb, 0)}% garbage time${S.garb ? ", removed" : ", included"}`);
@@ -395,14 +443,15 @@
     const o = W[S.season], teams = Object.keys(o.teams).sort(), nm = (p) => o.names[p] || p;
     let L = [];
     (S.dTeam ? [S.dTeam] : teams).forEach((t) => (L = L.concat(pairSyn(o, o.teams[t], t, S.dMin))));
-    const key = { syn: (x) => x.syn, z: (x) => x.syn / x.se, both: (x) => x.ps[0], tog: (x) => x.rt[0] }[S.dSort];
+    L.forEach((x) => (x.fit = pairFit(x.a, x.b)));
+    const key = { syn: (x) => x.syn, z: (x) => x.syn / x.se, both: (x) => x.ps[0], tog: (x) => x.rt[0], fit: (x) => (num(x.fit) ? x.fit : -99) }[S.dSort];
     L.sort((a, b) => S.dDir * (key(a) - key(b)));
     const th = (k, l, t) => `<th class="sortable-h${S.dSort === k ? " on" : ""}" data-dk="${k}" ${t ? `title="${t}"` : ""}>${l}${S.dSort === k ? (S.dDir < 0 ? " ▾" : " ▴") : ""}</th>`;
     const V = (META().validation || {}).synergy;
     $("#wy-body").innerHTML = `
       <p class="wy-dek">Each pair's four splits (together, each without the other, neither), all measured <b>against what the ten players on the floor predict</b>.
         Pair synergy = (together − A alone) − (B alone − neither): what they did together beyond both ratings, the part an additive model can't see.</p>
-      <p class="note wy-warn">${synNote(V)}</p>
+      <p class="note">${fitNote()}</p><p class="note wy-warn">Observed synergy: ${synNote(V)}</p>
       <div class="ex-top">
         <label>Team <select id="wy-dt"><option value="">All</option>${teams.map((t) => `<option ${t === S.dTeam ? "selected" : ""}>${t}</option>`).join("")}</select></label>
         <label>Min poss in every split <input id="wy-dmin" type="number" step="25" min="0" value="${S.dMin}" style="width:80px"></label>
@@ -410,10 +459,10 @@
       </div>
       <div class="table-scroll"><table class="grid wy-dtable"><thead><tr><th>#</th><th class="col-text">Pair</th><th>Team</th>${th("both", "Together<br><small>poss</small>")}
         ${th("tog", "Together<br><small>vs exp</small>")}<th>A alone<br><small>vs exp</small></th><th>B alone<br><small>vs exp</small></th><th>Neither<br><small>vs exp</small></th>
-        ${th("syn", "Pair synergy")}${th("z", "z", "synergy ÷ standard error")}</tr></thead>
+        ${th("fit", "Predicted fit", "Skills fit model (validated out of sample); already part of each split's expectation")}${th("syn", "Observed synergy")}${th("z", "z", "observed synergy ÷ standard error")}</tr></thead>
         <tbody>${L.slice(0, 300).map((x, i) => `<tr class="clickable" data-t="${x.team}" data-a="${x.a}" data-b="${x.b}"><td class="muted">${i + 1}</td>
           <td class="col-text"><b>${esc(last(nm(x.a)))}</b> × <b>${esc(last(nm(x.b)))}</b></td><td>${x.team}</td><td>${Math.round(x.ps[0]).toLocaleString()}</td>
-          ${x.rt.map((v) => `<td class="${cls(v)}">${sgn(v)}</td>`).join("")}<td class="${cls(x.syn)}"><b>${sgn(x.syn)}</b> <small class="muted">±${fx(x.se, 0)}</small></td><td>${sgn(x.syn / x.se, 1)}</td></tr>`).join("")}</tbody></table></div>`;
+          ${x.rt.map((v) => `<td class="${cls(v)}">${sgn(v)}</td>`).join("")}<td class="${cls(x.fit)}"><b>${sgn(x.fit, 2)}</b> <small class="muted">${fitDrivers(x.a, x.b, 1, Math.sign(x.fit || 0)).map((d) => esc(d.txt)).join("")}</small></td><td class="${cls(x.syn)}"><b>${sgn(x.syn)}</b> <small class="muted">±${fx(x.se, 0)}</small></td><td>${sgn(x.syn / x.se, 1)}</td></tr>`).join("")}</tbody></table></div>`;
     $("#wy-dt").onchange = (e) => { S.dTeam = e.target.value; duos(); };
     $("#wy-dmin").onchange = (e) => { S.dMin = Math.max(1, +e.target.value || 1); duos(); };
     $$(".wy-dtable th[data-dk]").forEach((h) => (h.onclick = () => { const k = h.dataset.dk; if (S.dSort === k) S.dDir = -S.dDir; else { S.dSort = k; S.dDir = -1; } duos(); }));
@@ -426,9 +475,10 @@
     const subsets = (arr, k) => { const out = []; const go = (st, acc) => { if (acc.length === k) { out.push(acc.slice()); return; } for (let i = st; i < arr.length; i++) { acc.push(arr[i]); go(i + 1, acc); acc.pop(); } }; go(0, []); return out; };
     (S.cAll ? teams : [S.bTeam]).forEach((t) => { o.teams[t].lineups.forEach((r) => { if (S.garb && r[5]) return;
       subsets(r.slice(0, 5).sort((a, b) => a - b), N).forEach((c) => { const k = t + "|" + c.join(","); const v = A[k] || (A[k] = new Float64Array(NV(o))); for (let j = 0; j < v.length; j++) v[j] += r[6 + j]; }); }); });
-    const rows = Object.entries(A).map(([k, v]) => { const [t, ids] = k.split("|"); return { t, ids: ids.split(",").map(Number), T: o.teams[t], R: rates(o, v), Rr: rates(o, v, "raw") }; })
+    const rows = Object.entries(A).map(([k, v]) => { const [t, ids] = k.split("|"); const T = o.teams[t], I = ids.split(",").map(Number);
+      return { t, ids: I, T, R: rates(o, v), Rr: rates(o, v, "raw"), fit: groupFit(I.map((j) => T.roster[j])) }; })
       .filter((x) => x.R.poss >= S.comboMin);
-    const key = { net: (x) => x.R.n, raw: (x) => x.Rr.n, poss: (x) => x.R.poss, o: (x) => x.R.o, d: (x) => -x.R.d, luck: (x) => x.R.luck, exp: (x) => x.R.exp, vs: (x) => x.R.vsExp, z: (x) => x.R.vsExp / x.R.se }[S.cSort] || ((x) => x.R.vsExp / x.R.se);
+    const key = { net: (x) => x.R.n, raw: (x) => x.Rr.n, poss: (x) => x.R.poss, o: (x) => x.R.o, d: (x) => -x.R.d, luck: (x) => x.R.luck, exp: (x) => x.R.exp, vs: (x) => x.R.vsExp, z: (x) => x.R.vsExp / x.R.se, fit: (x) => x.fit }[S.cSort] || ((x) => x.R.vsExp / x.R.se);
     rows.sort((a, b) => S.cDir * (key(a) - key(b)));
     const th = (k, l, t) => `<th class="sortable-h${S.cSort === k ? " on" : ""}" data-ck="${k}" ${t ? `title="${t}"` : ""}>${l}${S.cSort === k ? (S.cDir < 0 ? " ▾" : " ▴") : ""}</th>`;
     $("#wy-body").innerHTML = `
@@ -440,11 +490,11 @@
         <span class="muted">${rows.length.toLocaleString()} combos · click one to open it in the builder</span>
       </div>
       <div class="table-scroll"><table class="grid wy-ctable"><thead><tr><th>#</th><th class="col-text">Players</th>${S.cAll ? "<th>Team</th>" : ""}${th("poss", "Poss")}${th("net", "Net")}${th("raw", "Raw")}
-        ${th("o", "ORtg")}${th("d", "DRtg", "sorted best (lowest) first")}${th("luck", "Luck")}${th("exp", "Expected")}${th("vs", "vs exp")}${th("z", "z", "vs expected ÷ its standard error")}</tr></thead>
+        ${th("o", "ORtg")}${th("d", "DRtg", "sorted best (lowest) first")}${th("luck", "Luck")}${th("fit", "Fit", "Predicted lineup fit of these players (skills model)")}${th("exp", "Expected")}${th("vs", "vs exp")}${th("z", "z", "vs expected ÷ its standard error")}</tr></thead>
         <tbody>${rows.slice(0, 300).map((x, i) => `<tr class="clickable" data-t="${x.t}" data-ids="${x.ids.map((j) => x.T.roster[j]).join(",")}"><td class="muted">${i + 1}</td>
           <td class="col-text">${x.ids.map((j) => esc(last(o.names[x.T.roster[j]]))).join(", ")}</td>${S.cAll ? `<td>${x.t}</td>` : ""}<td>${Math.round(x.R.poss).toLocaleString()}</td>
           <td class="${cls(x.R.n)}"><b>${sgn(x.R.n)}</b></td><td class="${cls(x.Rr.n)}">${sgn(x.Rr.n)}</td><td>${fx(x.R.o)}</td><td>${fx(x.R.d)}</td>
-          <td class="${cls(x.R.luck)}">${sgn(x.R.luck)}</td><td class="${cls(x.R.exp)}">${sgn(x.R.exp)}</td><td class="${cls(x.R.vsExp)}">${sgn(x.R.vsExp)} <small class="muted">±${fx(x.R.se, 0)}</small></td><td class="${cls(x.R.vsExp)}">${sgn(x.R.vsExp / x.R.se, 1)}</td></tr>`).join("")}</tbody></table></div>`;
+          <td class="${cls(x.R.luck)}">${sgn(x.R.luck)}</td><td class="${cls(x.fit)}">${sgn(x.fit, 2)}</td><td class="${cls(x.R.exp)}">${sgn(x.R.exp)}</td><td class="${cls(x.R.vsExp)}">${sgn(x.R.vsExp)} <small class="muted">±${fx(x.R.se, 0)}</small></td><td class="${cls(x.R.vsExp)}">${sgn(x.R.vsExp / x.R.se, 1)}</td></tr>`).join("")}</tbody></table></div>`;
     $("#wy-ct").onchange = (e) => { S.bTeam = e.target.value; combos(); };
     $("#wy-call").onchange = (e) => { S.cAll = e.target.checked; combos(); };
     $$("[data-cn]").forEach((b) => (b.onclick = () => { S.comboN = +b.dataset.cn; S.comboMin = { 2: 100, 3: 75, 4: 50, 5: 40 }[S.comboN]; combos(); }));
@@ -462,7 +512,7 @@
       [raw ? "rOnOffO" : "aOnOffO", "Off", "s", "Offensive rating on − off"], [raw ? "rOnOffD" : "aOnOffD", "Def", "s", "Points allowed off − on (+ = better defense on court)"],
       [raw ? "aOnOff" : "rOnOff", raw ? "Adj on/off" : "Raw on/off", "s"], ["luck", "Luck", "s", "Raw on/off − luck-adjusted"],
       ["expOnOff", "Exp on/off", "s", "On/off expected from the ten players on the floor (teammates + opponents)"], ["vsExp", "vs exp", "s", "On/off − expected"],
-      ["bestFitV", "Best fit", "fit", "Teammate with the strongest positive pair synergy (by z); descriptive, does not repeat year to year"], ["worstFitV", "Worst fit", "fit", "Teammate with the strongest negative pair synergy (by z)"],
+      ["fitOn", "Fit on", "s", "Average lineup fit of his on-court units (skills model)"], ["bestFitV", "Best fit", "fit", "Teammate he fits best with (skills fit model, per 100 when they share the floor)"], ["worstFitV", "Worst fit", "fit", "Teammate he fits worst with (skills fit model)"],
       ["op3Luck", "Opp 3P vs xFG", "pp"], ["garb", "Garbage", "pct", "Share of his minutes in garbage time"], ["booker", "BOOKER", "s", "BOOKER isolated impact /100"],
     ];
     if (!cols.some((c) => c[0] === S.sort)) S.sort = "onoff";

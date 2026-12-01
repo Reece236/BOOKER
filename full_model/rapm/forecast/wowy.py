@@ -49,7 +49,7 @@ K3, KFT = 500.0, 100.0
 LIVE = 2027
 MISSING_Q = -1.5                 # BOOKER for an unrated player (deep bench / two-way)
 VALS = ["poss", "pf", "pa", "l3f", "l3a", "l2f", "l2a", "lftf", "lfta",
-        "a3f", "m3f", "x3f", "a3a", "m3a", "x3a", "qf", "qa", "hm"]
+        "a3f", "m3f", "x3f", "a3a", "m3a", "x3a", "qf", "qa", "hm", "ff", "fa"]
 KEY = ["GAME_ID", "PERIOD", "H", "A"]
 
 
@@ -303,8 +303,26 @@ def build_season(season, stints, shots, X, names, team_of_game, R):
         a = a.reset_index().merge(gk, on=KEY, how="inner")
         S = S.merge(a, on=KEY + ["garb"], how="left")
     S = S.fillna(0.0)
+    try:                                  # stint-level table for research (forecast/lineup_fit.py)
+        D_ = S[["GAME_ID", "PERIOD", "garb", "POSS", "HOME_PTS", "AWAY_PTS", "l3_home", "lft_home", "l3_away", "lft_away"]].copy()
+        D_["H"] = S.H.map(lambda t: ",".join(map(str, t))); D_["A"] = S.A.map(lambda t: ",".join(map(str, t)))
+        D_.to_parquet(CACHE / f"wowy_stints_{season}.parquet")
+    except Exception as e:                # noqa: BLE001
+        print("  stint dump failed:", e)
     q = lambda five: sum(R.get(p, MISSING_Q) for p in five)
     S["qH"] = S.H.map(q) * S.POSS; S["qA"] = S.A.map(q) * S.POSS
+    FX, fitm = fit_vectors(season)              # latent lineup fit (forecast/lineup_fit.py), pts/100
+    if fitm is not None:
+        from forecast.lineup_fit import five_fit
+        Sm = np.array(fitm["S"]); nf = len(fitm["feats"]); zero = np.zeros(nf)
+        cache_f = {}
+        def ff(five):
+            if five not in cache_f:
+                cache_f[five] = float(five_fit(np.array([FX.get(p, zero) for p in five]), Sm))
+            return cache_f[five]
+        S["fH"] = S.H.map(ff) * S.POSS; S["fA"] = S.A.map(ff) * S.POSS
+    else:
+        S["fH"] = 0.0; S["fA"] = 0.0
     home_t = S.GAME_ID.map(lambda g: team_of_game.get(g, ("?", "?"))[0])
     away_t = S.GAME_ID.map(lambda g: team_of_game.get(g, ("?", "?"))[1])
 
@@ -316,7 +334,8 @@ def build_season(season, stints, shots, X, names, team_of_game, R):
                              "lftf": S[f"lft_{m}"], "lfta": S[f"lft_{o}"],
                              "a3f": S[f"a3_{m}"], "m3f": S[f"m3_{m}"], "x3f": S[f"x3_{m}"],
                              "a3a": S[f"a3_{o}"], "m3a": S[f"m3_{o}"], "x3a": S[f"x3_{o}"],
-                             "qf": S[f"q{me}"], "qa": S[f"q{op}"], "hm": S.POSS * (1.0 if me == "H" else -1.0)})
+                             "qf": S[f"q{me}"], "qa": S[f"q{op}"], "hm": S.POSS * (1.0 if me == "H" else -1.0),
+                             "ff": S[f"f{me}"], "fa": S[f"f{op}"]})
     L = pd.concat([side("H", "A", home_t), side("A", "H", away_t)], ignore_index=True)
     L = L[L.team != "?"]
     L = L.groupby(["team", "five", "garb"], sort=False)[VALS].sum().reset_index()
@@ -332,12 +351,17 @@ def build_season(season, stints, shots, X, names, team_of_game, R):
     rat = {str(p): round(R[p], 2) for t in teams.values() for p in t["roster"] if p in R}
     has_x = bool(shots[shots.kind != "FT"].xfg.notna().mean() > 0.5)
     cal = calibrate(teams)
+    fit_obj = None
+    if fitm is not None:
+        roster = {p for t in teams.values() for p in t["roster"]}
+        fit_obj = {"feats": fitm["feats"], "beta": fitm["beta"], "S": fitm["S"], "skillSeason": season - 1,
+                   "X": {str(p): [round(float(v), 2) for v in FX[p]] for p in roster if p in FX}}
     return {"season": season, "asOf": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "vals": VALS, "xfg": has_x, "ftLuck": "FT" in X,
             "lg3": round(float(lg3), 4) if np.isfinite(lg3) else None,
             "lgFT": round(float(lgft), 4) if np.isfinite(lgft) else None,
             "garbShare": round(float(stints.POSS[garb].sum() / stints.POSS.sum()), 4),
-            "names": pl_names, "booker": rat, "cal": cal, "teams": teams}
+            "names": pl_names, "booker": rat, "cal": cal, "fit": fit_obj, "teams": teams}
 
 
 # ---------------------------------------------------------------- synergy: calibrated 10-player expectation
@@ -354,6 +378,25 @@ def _adj_margin(V):
     return (V[:, i["pf"]] - V[:, i["l3f"]] - V[:, i["lftf"]]) - (V[:, i["pa"]] - V[:, i["l3a"]] - V[:, i["lfta"]])
 
 
+def fit_vectors(season):
+    """Previous-season skill vectors (as the lineup-fit model was validated) + the model, or (None, None)."""
+    try:
+        from forecast import lineup_fit as lf
+        m = lf.load_model()
+        if m is None:
+            return {}, None
+        Z = lf.skills(season - 1)
+        return {int(p): Z.loc[p, m["feats"]].to_numpy(float) for p in Z.index}, m
+    except Exception as e:                      # noqa: BLE001
+        print("  lineup fit unavailable:", e)
+        return {}, None
+
+
+def _fit_margin(V):
+    i = {k: j for j, k in enumerate(VALS)}
+    return (V[:, i["ff"]] - V[:, i["fa"]]) / 100.0 if "ff" in i else 0.0
+
+
 def calibrate(teams):
     """Expected margin of a lineup row = k x (talent own - opp) + h x home share, fit by possession-weighted
     least squares on competitive luck-adjusted margins (BOOKER ratings are shrunk, so k is not 1).
@@ -364,7 +407,7 @@ def calibrate(teams):
     for _, _, r in _rows(teams):
         V = r[:, 6:]; p = V[:, i["poss"]]
         X.append(np.c_[(V[:, i["qf"]] - V[:, i["qa"]]) / np.maximum(p, 1e-9), V[:, i["hm"]] / np.maximum(p, 1e-9)])
-        Y.append(100 * _adj_margin(V) / np.maximum(p, 1e-9)); P.append(p)
+        Y.append(100 * (_adj_margin(V) - _fit_margin(V)) / np.maximum(p, 1e-9)); P.append(p)
     X, Y, P = np.vstack(X), np.concatenate(Y), np.concatenate(P)
     m = P > 0
     X, Y, P = X[m], Y[m], P[m]
@@ -393,7 +436,7 @@ def pair_synergy(d, r, cal, min_state=40.0):
     """[(a, b, synergy, se, (poss of the 4 states))] for roster pairs with min_state poss in every state."""
     i = {k: j for j, k in enumerate(VALS)}
     V = r[:, 6:]; p = V[:, i["poss"]]
-    exp = (cal["k"] * (V[:, i["qf"]] - V[:, i["qa"]]) + cal["hca"] * V[:, i["hm"]]) / 100.0
+    exp = (cal["k"] * (V[:, i["qf"]] - V[:, i["qa"]]) + cal["hca"] * V[:, i["hm"]]) / 100.0 + _fit_margin(V)
     R = _adj_margin(V) - exp                       # residual points
     n = len(d["roster"])
     M = np.zeros((len(r), n))
