@@ -124,6 +124,8 @@ jobs:
         working-directory: full_model/rapm
         run: |
           set -euo pipefail
+          # schedule refresh: NBA Cup knockout / post-Cup games replace placeholders; keeps GAME_IDs
+          python data_ingest/fetch_schedule.py 2027 --write || echo "::warning::schedule refresh failed; keeping the cached schedule"
           python data_ingest/fetch_espn_season.py 2027
           # fantasy inputs: injury return dates (CBS) + position eligibility (ESPN fantasy); non-fatal
           python data_ingest/fetch_cbs_injuries.py 2027 || echo "::warning::CBS injuries fetch failed; keeping the cached file"

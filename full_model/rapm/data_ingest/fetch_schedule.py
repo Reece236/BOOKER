@@ -11,6 +11,18 @@ missing games are added as PLACEHOLDER=1 rows (a balanced cycle, each team exact
 games, mid-December) so the season sim still plays 82. Re-run after the league
 publishes them to get the real matchups.
 
+Cup knockouts: quarterfinals and semifinals count toward the 82, the final does not. After
+the group stage the 22 eliminated teams get their 2 games, and the 8 quarterfinal teams
+are 1 short (a semifinal for the winners, a consolation game for the losers) until the
+bracket resolves. Those 4 are PLACEHOLDER rows that follow the bracket: once a
+quarterfinal is final, winners are paired with winners and losers with losers in the same
+conference; before that, home teams with home teams. CI runs this daily (--write), so they
+are replaced by the real games as soon as ESPN lists them.
+
+--write MERGES into the existing cache/games_{season}.csv: every game already there keeps
+its GAME_ID (stints, box scores and odds are keyed on it), and new games reuse the ids
+freed by the placeholders they replace.
+
 GAME_ID: the pipeline treats str(GAME_ID)[0] == '2' as regular season and '4' as playoffs,
 and ESPN event ids start with 4 -- so we assign NBA-convention ids 2YY00NNNN in tip-off
 order and keep ESPN's id in ESPN_ID (for joining results/box scores later).
@@ -34,6 +46,8 @@ URL = "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?d
 ABBR_FIX = {"GS": "GSW", "SA": "SAS", "NY": "NYK", "NO": "NOP", "UTAH": "UTA", "WSH": "WAS",
             "BKN": "BRK", "CHA": "CHO", "PHX": "PHO"}
 ET = ZoneInfo("America/New_York")
+EAST = {"ATL", "BOS", "BRK", "CHO", "CHI", "CLE", "DET", "IND", "MIA", "MIL", "NYK", "ORL",
+        "PHI", "TOR", "WAS"}
 
 
 def _get(url):
@@ -65,25 +79,62 @@ def fetch(season):
                              "DATE": tip.astimezone(ET).strftime("%Y-%m-%d"), "SEASON": season,
                              "HOME": ab(side["home"]), "AWAY": ab(side["away"]),
                              "HOME_PTS": hp, "AWAY_PTS": ap, "SEASON_TYPE": "Regular Season",
-                             "HOME_WIN": (None if hp is None else int(hp > ap))}
+                             "HOME_WIN": (None if hp is None else int(hp > ap)),
+                             "CUP": next((n.get("headline") for n in c.get("notes", [])
+                                          if "Cup" in (n.get("headline") or "")), None)}
         time.sleep(0.5)
     g = pd.DataFrame(rows.values())
     g = g[(g.HOME != "TBD") & (g.AWAY != "TBD")]
     g["PLACEHOLDER"] = 0
     per = pd.concat([g.HOME, g.AWAY]).value_counts()
-    short = sorted(per[per < 82].index)
-    need = {t: 82 - int(per[t]) for t in short}
-    if short and all(v == 2 for v in need.values()) and len(short) % 2 == 0:
-        ph = []
-        for i, tm in enumerate(short):                    # cycle: each team plays 2
-            opp = short[(i + 1) % len(short)]
-            day = f"{season - 1}-12-{15 + i % 6:02d}"
-            ph.append({"ESPN_ID": None, "TIP_UTC": f"{day}T00:00Z", "DATE": day, "SEASON": season,
-                       "HOME": tm, "AWAY": opp, "HOME_PTS": None, "AWAY_PTS": None,
-                       "SEASON_TYPE": "Regular Season", "HOME_WIN": None, "PLACEHOLDER": 1})
+    need = {t: 82 - int(per[t]) for t in sorted(per[per < 82].index)}
+    ph = []
+
+    def add(home, away, day):
+        ph.append({"ESPN_ID": None, "TIP_UTC": f"{day}T00:00Z", "DATE": day, "SEASON": season,
+                   "HOME": home, "AWAY": away, "HOME_PTS": None, "AWAY_PTS": None,
+                   "SEASON_TYPE": "Regular Season", "HOME_WIN": None, "CUP": None, "PLACEHOLDER": 1})
+
+    two = [t for t, v in need.items() if v == 2]          # post-group-stage games not set yet
+    if two and len(two) % 2 == 0:
+        for i, tm in enumerate(two):                      # cycle: each team plays 2
+            add(tm, two[(i + 1) % len(two)], f"{season - 1}-12-{15 + i % 6:02d}")
+    one = {t for t, v in need.items() if v == 1}          # quarterfinal teams, bracket not resolved
+    qf = g[g.CUP.fillna("").str.contains("Quarterfinal")].sort_values("TIP_UTC")
+    for conf in (True, False):
+        q = qf[qf.HOME.isin(EAST) == conf]
+        if len(q) != 2 or not set(q.HOME) | set(q.AWAY) <= one:
+            continue
+        if q.HOME_WIN.notna().all():                      # winners -> semifinal, losers -> consolation
+            w = [r.HOME if r.HOME_WIN else r.AWAY for r in q.itertuples()]
+            l = [r.AWAY if r.HOME_WIN else r.HOME for r in q.itertuples()]
+        else:
+            w, l = list(q.HOME), list(q.AWAY)
+        day = (pd.Timestamp(q.DATE.max()) + pd.Timedelta(days=3)).strftime("%Y-%m-%d")
+        add(w[0], w[1], day)
+        add(l[0], l[1], day)
+        one -= set(w) | set(l)
+    if ph:
         g = pd.concat([g, pd.DataFrame(ph)], ignore_index=True)
     g = g.sort_values(["TIP_UTC", "ESPN_ID"]).reset_index(drop=True)
     g.insert(0, "GAME_ID", [int(f"2{str(season - 1)[-2:]}00{i + 1:04d}") for i in range(len(g))])
+    return g
+
+
+def merge(g, old):
+    """Keep every existing game's GAME_ID; new rows take the ids their placeholders freed."""
+    keep = old.dropna(subset=["ESPN_ID"]).set_index("ESPN_ID").GAME_ID
+    g = g.drop(columns="GAME_ID")
+    g.insert(0, "GAME_ID", g.ESPN_ID.map(keep))
+    free = sorted(set(old.GAME_ID) - set(g.GAME_ID.dropna()))
+    new = g.index[g.GAME_ID.isna()]
+    top = int(max(old.GAME_ID))
+    free += list(range(top + 1, top + 1 + max(0, len(new) - len(free))))
+    g.loc[new, "GAME_ID"] = free[:len(new)]
+    g["GAME_ID"] = g.GAME_ID.astype(int)
+    assert g.GAME_ID.is_unique
+    moved = int(g.ESPN_ID.isin(keep.index).sum())
+    print(f"  merge: {moved} existing games keep their ids, {len(new)} rows take freed/new ids")
     return g
 
 
@@ -106,6 +157,10 @@ if __name__ == "__main__":
             sys.exit("schedule looks incomplete -- not written")
         out = CACHE / f"games_{season}.csv"
         if out.exists():
-            out.rename(out.with_suffix(".csv.cloned_bak"))
+            old = pd.read_csv(out)
+            if "PLACEHOLDER" in old:                      # real schedule already: merge, keep ids
+                g = merge(g, old)
+            else:                                         # cloned placeholder schedule: replace
+                out.rename(out.with_suffix(".csv.cloned_bak"))
         g.to_csv(out, index=False)
         print(f"wrote {out}")
