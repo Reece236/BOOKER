@@ -284,6 +284,43 @@ variant's pooled rho cost excludes 0, so this is not shipped. `ROOKIE_PRIOR=None
 production byte-for-byte, so no caches were regenerated. Backup of the edited source:
 `cache/_pre_2026-10-24_backup/src/`.
 
+## 0.11 Offense/defense prior split fixed -- 2026-12-15
+
+**Bug.** `bookerformer.prepare_data` split the decayed box prior T as `T*s` / `T*(1-s)` with
+s = `box_off_def_shares` in [0.22, 0.78]. Both halves took T's sign and size: every good
+player got a good-O AND good-D prior, and it ran backwards for negative T (a bad creator,
+T -3, s .7, got the MORE negative offense prior). Posterior corr(impact_off, impact_def) was
++.46 to +.51 vs prior-free O/D RAPM -.24, DARKO -.12, LEBRON -.12 (`benchmarks.py`), and
+BOOKER's O part trailed DARKO on next-season O-RAPM (.382 vs .441, 95% CI of the gap excluded 0).
+
+**Fix** (`forecast/od_prior.py`, `BF_OD_PRIOR=gap`, `BF_OD_GAP_SCALE=2`): keep T, move only the
+split: O = (T + G)/2, D = (T - G)/2, G = 2 x ridge(16 box rates of the latest box season < target
+-> single-season prior-free O-RAPM minus D-RAPM, trained on seasons < target), shrunk by
+minutes/(minutes+600). The gap ridge predicts held-out seasons at r .548 (n 4,300; alpha flat).
+
+**Gate** (`od_gate.py` -> `cache/od_gate_results.json`, copy in `docs/`; rule written in the file before the run:
+best pooled O+D rho, O and D each >= legacy, total rho drop <= .01, team wins RMSE rise <= 0.1).
+Rating through s vs season s+1, s = 2017-2025, 1,749 player-seasons >= 1000 min both years,
+paired player-cluster bootstrap, 90% intervals:
+
+| config | O vs next O-RAPM | D vs next D-RAPM | total vs next RAPM | corr(O,D) | team wins RMSE |
+|---|---|---|---|---|---|
+| share (legacy) | .379 | .370 | .457 | +.46 | 8.274 |
+| equal T/2 | .386 | .360 | .457 | +.50 | 8.269 |
+| gap x1 | .421 | .415 | .457 | +.31 | 8.259 |
+| gap x1.5 | .432 | .430 | .457 | +.16 | 8.258 |
+| **gap x2 (shipped)** | **.439** (+.060 [+.043, +.079]) | **.435** (+.065 [+.045, +.087]) | .457 (-.000 [-.002, +.002]) | +.02 | 8.260 |
+| gap x3 | .445 | .426 | .456 | -.24 | 8.263 |
+
+O improves in 9/9 seasons, D in 8/9. The scale was chosen on these seasons: **validated on
+seen seasons; first forward test 2027** (rating through 2026, made with the new split, vs 2026-27
+O/D RAPM; the gate read ratings through 2025 at the latest).
+Ratings rebuilt 2017-2026 (totals r .999 with the old file, max |diff| 1.2; pre-fix copy in
+`cache/booker_bookerformer_ratings.pre_odfix.csv`), then the runbook chain
+(`cache/odfix_pipeline.sh`). Not yet re-tuned under the new split: `TAU_OFF_MIN` (low-usage
+offense tightening), the sequential filter's O/D noise, `SKILL_NUDGE` (0.5, added to the
+offense prior after the split) and `DEF_NUDGE` (off).
+
 ## 1. Environment & operational gotchas (read first, saves hours)
 
 - **Python**: `OMP_NUM_THREADS=3 /Users/reececalvin/BOOKER/BOOKER/.venv_rapm/bin/python`,

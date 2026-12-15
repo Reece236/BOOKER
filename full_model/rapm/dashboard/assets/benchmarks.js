@@ -60,11 +60,19 @@
       ${mv ? `<li><b>Team-changers</b> (n=${mv.n}): BOOKER ${f3(mv.rapm.BOOKER)} vs DARKO ${f3(mv.rapm.DARKO)} and
         LEBRON ${f3(mv.rapm.LEBRON)}. BOOKER's mover penalty in year-to-year stability is ${f3(stB.penalty)}; DARKO's and LEBRON's are
         ${f3((B.stickiness.find((x) => x.m === "DARKO") || {}).penalty)} and ${f3((B.stickiness.find((x) => x.m === "LEBRON") || {}).penalty)}.</li>` : ""}
-      ${od ? `<li><b>Weak spot: the offense/defense split.</b> BOOKER's offense part ranks next-season offensive RAPM at ${f3(od.BOOKER.rho)}
-        vs DARKO ${f3(od.DARKO.rho)} (${verdict(od.DARKO.dLo, od.DARKO.dHi)}), and BOOKER's O and D correlate ${f3(B.od.odCorr.BOOKER)}
-        where every other metric is near or below 0. The total is fine; the split leans on the prior.</li>` : ""}
+      ${od ? odLine(od, B.od.rows.find((r) => r.side === "def")) : ""}
       ${B.epmLoaded ? "" : `<li><b>EPM</b> is not loaded yet (see the notes at the bottom).</li>`}
     </ul></div>`;
+  }
+
+  function odLine(o, d) {
+    const behind = o.DARKO.dLo > 0 || d.DARKO.dLo > 0;
+    const nums = `BOOKER's offense part ranks next-season offensive RAPM at ${f3(o.BOOKER.rho)} vs DARKO ${f3(o.DARKO.rho)}
+      (${verdict(o.DARKO.dLo, o.DARKO.dHi)}); defense ${f3(d.BOOKER.rho)} vs ${f3(d.DARKO.rho)} (${verdict(d.DARKO.dLo, d.DARKO.dHi)}).
+      BOOKER's own O and D correlate ${f3(B.od.odCorr.BOOKER)}.`;
+    return behind
+      ? `<li><b>Weak spot: the offense/defense split.</b> ${nums} A measured split reads near or below 0; the total is fine.</li>`
+      : `<li><b>Offense/defense split</b> (prior fixed 2026-12-15: it used to split the box prior by a share, which gave every good player a good-defense prior). ${nums}</li>`;
   }
 
   function scorecard() {
