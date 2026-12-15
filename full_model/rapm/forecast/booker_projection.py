@@ -47,6 +47,11 @@ FEATS = ["impact_off", "impact_def", "imp_prev", "shot_making", "three_rate", "r
 # BOOKER_PROJ_DRAFT=1 adds young / young x log(pick) / young x years-in-league to FEATS.
 DRAFT = os.environ.get("BOOKER_PROJ_DRAFT", "0") == "1"
 DRAFT_FEATS = ["young", "young_lpick", "young_yp"]
+# Young-specific weights (plan docs/preregistrations/2026-12-15-young-weights-in-proj.md):
+# BOOKER_PROJ_YOUNG=1 adds the draft terms plus young x f for the features below.
+YOUNG = os.environ.get("BOOKER_PROJ_YOUNG", "0") == "1"
+YOUNG_X = ["impact_off", "impact_def", "imp_prev", "h2_impact", "shot_making", "self_create",
+           "true_create36", "true_stl36", "true_blk36", "true_reb36", "true_tov_pct", "usage", "age"]
 
 
 def _draft_feats(X):
@@ -175,9 +180,13 @@ def build(out_path=None):
     from sklearn.preprocessing import StandardScaler
     X = _panel()
     X["lob_score"] = _lob_scores(X)
-    feats = FEATS + (DRAFT_FEATS if DRAFT else [])
-    if DRAFT:
+    feats = FEATS + (DRAFT_FEATS if (DRAFT or YOUNG) else [])
+    if DRAFT or YOUNG:
         X = _draft_feats(X)
+    if YOUNG:
+        for f in YOUNG_X:
+            X["young_x_" + f] = X.young * X[f]
+        feats = feats + ["young_x_" + f for f in YOUNG_X]
     # on/off gap: real on-court net minus the isolated rating. The 2026-07 bias
     # audit showed a calibrated dose of on-court reality predicts next season
     # beyond the isolated impact (resid corr +0.17 vs pure RAPM, both arbiters,

@@ -26,3 +26,18 @@ Ship arm C as PROJ only if the primary 90% interval lies above 0, the young real
 both guard points are >= -.002. Because the hypothesis came from reading these seasons, a pass is at
 most "validated on seen seasons; first forward test 2027", and the forward test on 2026-27 outcomes is
 the one that counts.
+
+---
+
+### 2026-12-15 — Result: no ship
+
+`young_proj_test.py` (cache/young_proj_test.json). Arm A reproduces production exactly. rho(C) - rho(A), 90%:
+
+| group | n | vs next pure RAPM | vs next real +/- |
+|---|---|---|---|
+| young (< 25), >= 250 / 500 min (primary) | 937 | -.0036 [-.0085, +.0015] | -.0026 [-.0075, +.0023] |
+| young, >= 1000 both | 534 | -.0040 [-.0115, +.0036] | -.0017 [-.0090, +.0058] |
+| all, >= 1000 both (guard) | 1,342 | -.0033 [-.0067, +.0003] | -.0026 [-.0060, +.0009] |
+
+Not distinguishable at this sample size, every point slightly worse: the extra interactions overfit.
+Separate young weights do not close the young-player ranking gap to DARKO.
