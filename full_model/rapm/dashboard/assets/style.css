@@ -879,3 +879,14 @@ tr.rl-row:hover{background:#f7f7f7}
 .wy-fcols{display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-top:8px} .wy-fcols h4{margin:0 0 4px; font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted)}
 .wy-fcols ol{margin:0; padding-left:20px} .wy-fcols li{margin-bottom:3px}
 @media (max-width:640px){ .wy-fcols{grid-template-columns:1fr} }
+
+/* Benchmarks page (assets/benchmarks.js) */
+.bm-chip{display:inline-block; width:9px; height:9px; margin-right:6px; vertical-align:baseline}
+.bm-fam{color:var(--muted); font-size:11.5px}
+.bm-tie{color:var(--muted)}
+.bm-mark{font-size:9px; margin-left:2px; color:var(--ink-2)}
+tr.bm-us td{background:#fff4ee}
+.bm-list{margin:0; padding-left:18px; line-height:1.55; max-width:900px}
+.bm-list li{margin-bottom:6px}
+.bm-notes{max-width:none}
+.bm-notes p{line-height:1.55}

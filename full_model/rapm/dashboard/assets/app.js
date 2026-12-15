@@ -302,6 +302,7 @@
     if (v === "wowy" && window.renderWowy) window.renderWowy();
     if (v === "matchups") renderMatchup();
     if (v === "diagnostics") renderDiagnostics();
+    if (v === "benchmarks" && window.renderBenchmarks) window.renderBenchmarks();
     if (v === "method") renderMethod();
   }
   $("#tabs").addEventListener("click", (e) => {
@@ -3968,6 +3969,7 @@
     ["wowy", "WOWY", "Luck-adjusted on/off, teammate with-or-without splits, graphic builder"],
     ["matchups", "Matchups", "Team vs team skill comparison"],
     ["gameodds", "Game Odds", "Model vs market: log-loss, calibration, ROI"],
+    ["benchmarks", "Benchmarks", "BOOKER vs DARKO, LEBRON, EPM and RAPM, out of sample"],
     ["diagnostics", "Diagnostics", "Calibration and model health"],
     ["method", "Methodology", "How BOOKER works, end to end"],
   ];
