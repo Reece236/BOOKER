@@ -31,3 +31,7 @@ full_model/nba_detailed_odds.csv
 # Generated artifacts / audit backups
 *.rds
 full_model/rapm/cache/_pre_audit_backup/
+
+# the pipeline cache is never committed: also match a symlink named cache (a directory-only
+# pattern "cache/" does not), e.g. a worktree pointing at the main checkout's cache
+full_model/rapm/cache
