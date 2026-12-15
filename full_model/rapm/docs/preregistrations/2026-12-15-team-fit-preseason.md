@@ -54,3 +54,31 @@ RMSE(B) - RMSE(A) over team-seasons, 2,000 reps, seed 20261215, 90% interval (bo
 - game odds with the expected rotation's fit (T2); fit-adjusted player ratings (joint additive + fit)
   scored on next-season RAPM for team-changers (T3); saturating lineup composition terms (counts of
   shooters / creators / bigs) against the pairwise form (T4).
+
+---
+
+### 2026-12-15 — Result of the frozen test: no ship
+
+`team_fit_test.py` at the frozen plan (cache/team_fit_test.json), n 150 team-seasons 2022-2026, wins RMSE
+per 82, 90% paired bootstrap of RMSE(B) - RMSE(A):
+
+| model | RMSE | B - A [90%] |
+|---|---|---|
+| A, baseline (pred_net) | 9.164 | |
+| **B_face (primary)** | 9.304 | +0.140 [-0.015, +0.295] |
+| B_free (c fitted) | 9.209 | +0.045 [-0.001, +0.097] |
+| B_level | 9.226 | +0.061 [-0.106, +0.239] |
+
+Decision rule: no ship. Verdict: not distinguishable at this sample size (the primary interval spans 0;
+its point is worse). sd of D 0.475 pts/100; corr(D, baseline residual) -0.036.
+
+### 2026-12-15 — Amendment after seeing the result (post hoc, exploratory)
+
+Flaw found when reading the rows: L sums pi_i pi_j over the projected rotation with shares summing to
+~4.4, i.e. ~8.7 expected pairs instead of the 10 a five always has, while the absorbed term sums
+pi_i x F/5 (~0.9 F). The two halves of D are on different scales, so D leans negative in proportion to
+a team's fit (BOS 2026: L 2.87 vs absorbed 6.61). Amended estimator (run once, reported as post hoc):
+pi' = 5 pi / sum(pi); L' = (10 / sum_{i<j} pi'_i pi'_j) x sum_{i<j} pi'_i pi'_j f_ij (expected fit of a
+five); absorbed' = sum_i pi'_i A_i; D' = beta_<s (L' - absorbed'). Same models, seasons, bootstrap and
+seed. Whatever it shows, it cannot ship from this test (chosen after the outcome was read); a pass would
+only justify a new frozen test on 2026-27 outcomes.
