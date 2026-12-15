@@ -472,6 +472,17 @@ Caches in `full_model/rapm/cache/`:
 ## 6. THE NULL GRAVEYARD — tested properly, failed, do not re-test as-was
 
 Player/skill:
+- (2026-12-15) **Draft slot in BOOKER-PROJ** (`draft_proj_test.py`, plan
+  `docs/preregistrations/2026-12-15-draft-slot-in-proj.md`; flag `BOOKER_PROJ_DRAFT`, default off):
+  young x log(pick) / years-in-league, players under 25 +.0001 [-.004, +.004] (90%, n 534): no ship.
+  Exploratory (`young_error_check.py`): draft tier is a small LEVEL bias both PROJ and DARKO share
+  (young top-10 picks +0.26 [+0.05, +0.48] better than forecast, picks 11-30 -0.17 [-0.31, -0.03]);
+  the young-player gap to DARKO is RANKING (age < 22 .350 vs .397; 22-24 .382 vs .430).
+- (2026-12-15) **Young-specific PROJ weights** (`young_proj_test.py`, plan
+  `docs/preregistrations/2026-12-15-young-weights-in-proj.md`; flag `BOOKER_PROJ_YOUNG`, default off):
+  young x 13 features + draft terms, primary (young, >= 250/500 min) -.004 [-.009, +.002]: no ship,
+  overfits. The in-season filter's draft prior was already rejected (0.10); the sophomore top-10 bump
+  (+1.37, 2026-11-11) is the only shipped draft input.
 - PyMC Bayesian model (retired: .41 sticky, missed Jokić, lost 64% of disagreements).
 - Usage re-role credit (negative forward value, implied λ −1.3). Don't resurrect any λ>0.
 - Healthy-norm minutes recovery ("returns to prior workload"): RMSE 831 vs 479 — badly wrong.
