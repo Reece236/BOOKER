@@ -41,3 +41,21 @@ Player-seasons t = 2017..2025 with >= 1000 minutes in t and t+1 (benchmarks conv
   benchmarks), so a pass is "validated on seen seasons"; the forward test is ratings through 2026 vs
   2026-27 defense, which needs a 2026 `shot_defense.csv` build first (2026 pbp), frozen before any
   2026-27 D-RAPM is computed.
+
+---
+
+### 2026-12-15 — Result: null
+
+`shot_defense_test.py` (cache/shot_defense_test.json). 1,749 pairs (all have a shot_defense row), 1,342
+scored (rating seasons 2019-25), walk-forward combo vs BOOKER defense alone, 90%:
+
+| target (next season) | BOOKER | combo | combo - BOOKER |
+|---|---|---|---|
+| D-RAPM (primary) | .429 | .427 | -.002 [-.008, +.004] |
+| raw on-court defense | .370 | .368 | -.002 [-.008, +.004] |
+
+dR2 of adding def_rapm: .0017 [.000, .006] (D-RAPM), .0018 [.000, .007] (on-court). Fitted weight on
+def_rapm .06-.14 against .64-.70 on BOOKER, every season. Not distinguishable at this sample size; the
+rule fails. Across seasons, shot-outcome defense carries almost nothing BOOKER's post-fix defense does
+not already have. The Nov 5 within-season M0 result (dR2 .061, against the pre-fix live defense, one
+season split in two) does not carry over to next-season prediction.
