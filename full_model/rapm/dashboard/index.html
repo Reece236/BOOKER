@@ -226,6 +226,24 @@
   <section id="view-trade" class="view" hidden>
     <h2 class="page-head">Trade Machine</h2>
     <p class="lede" id="trade-lede"></p>
+    <div class="panel" id="trade-finder">
+      <div class="panel-title-row">
+        <h3 class="panel-title">Trade finder <span class="panel-hint" id="tf-asof"></span></h3>
+      </div>
+      <div class="controls">
+        <label>Team <select id="tf-team"></select></label>
+        <label>Goal <select id="tf-goal">
+          <option value="title">Title odds this season</option>
+          <option value="wins">Wins this season</option>
+          <option value="value">Total value (wins + contracts)</option>
+        </select></label>
+        <label>Players per side <select id="tf-size"><option value="1">1</option><option value="2" selected>up to 2</option></select></label>
+        <label><input type="checkbox" id="tf-legal" checked /> salary-legal</label>
+        <label><input type="checkbox" id="tf-partner" checked /> pay what the partner is short</label>
+        <button type="button" class="btn" id="tf-run">Find trades</button>
+      </div>
+      <div id="tf-body"><p class="result-note">Searches every 1-for-1 to 2-for-2 deal with the other 29 teams on BOOKER's live in-season ratings. Lineup fit is not a term: it was tested and is too small to move forecasts.</p></div>
+    </div>
     <div class="panel">
       <div class="panel-title-row">
         <h3 class="panel-title">Multi-asset trade</h3>
@@ -463,6 +481,7 @@
 <script src="data/wowy/wowy_meta.js"></script>
 <script src="assets/wowy.js"></script>
 <script src="assets/benchmarks.js"></script>
+<script src="assets/tradefinder.js"></script>
 </body>
 </html>
 
