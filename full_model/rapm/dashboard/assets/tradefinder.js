@@ -22,10 +22,24 @@
   const MAXC = 11;                       // tradeable candidates per team (by expected share)
   let M = null;
 
+  // Fallback when a build has no live block (e.g. the first build after a deploy, or the offseason):
+  // the payload's own projected ratings and minutes, with preseason odds; labelled on the page.
+  function preseasonLive(D, T) {
+    const pre = (D.preseason || []).filter((r) => r.season === T.season);
+    if (!pre.length || !T.players) return null;
+    const per5 = (T.teamBudget || 19680) / 5, players = {}, teams = {};
+    T.players.forEach((p) => { players[p.pid] = [p.impactOff || 0, p.impactDef || 0, Math.min(1, (p.projMin || p.minutes || 0) / per5)]; });
+    pre.forEach((r) => { teams[r.team] = { w: 0, l: 0, gp: 0, left: 82, projWins: r.projWins, pChamp: r.pChamp || 0,
+      pPlayoff: r.pPlayoff || 0, netNow: r.predNet }; });
+    return { asOf: null, repl: T.baselineReplacement != null ? T.baselineReplacement : -0.75, players, teams, fallback: true };
+  }
+
   function model() {
     if (M) return M;
-    const D = window.BOOKER || {}, T = D.trade, L = T && T.live;
-    if (!T || !L || !L.players || !L.teams) return null;
+    const D = window.BOOKER || {}, T = D.trade;
+    let L = T && T.live;
+    if (T && (!L || !L.players || !L.teams)) L = preseasonLive(D, T);
+    if (!T || !L) return null;
     const by = {};
     T.players.forEach((p) => {
       const v = L.players[p.pid]; if (!v) return;
@@ -129,7 +143,7 @@
     box.innerHTML = top.length ? `<div class="table-scroll"><table class="grid"><thead><tr>
         <th class="col-text">${team} gets</th><th class="col-text">${team} sends</th><th>${team} wins</th><th>${team} title pts</th><th>${team} value</th>
         <th>partner wins</th><th>partner contracts</th><th>partner needs</th><th>${team} net value</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
-      <p class="result-note">${n.toLocaleString()} deals passed the filters (${Math.round(performance.now() - t0)} ms). Wins = rest of season (${M.L.teams[team].left} games left for ${team}).
+      <p class="result-note">${n.toLocaleString()} deals passed the filters (${Math.round(performance.now() - t0)} ms). ${M.L.fallback ? "Wins = full season (preseason view; live data not in this build)." : `Wins = rest of season (${M.L.teams[team].left} games left for ${team}).`}
       Value = λ × wins × ${mon(M.perWin).replace("+", "")} per win (contract model) + change in annual contract surplus; λ = 0.25 + playoff odds (${team} ${(0.25 + M.L.teams[team].pPlayoff).toFixed(2)}), so contenders value wins now more than teams out of the race.
       Players without a known contract (2026 rookies) are left out. "Partner needs" = the value the partner loses on its own scale; with the box ticked, ${team} is assumed to pay it in other assets
       (picks, prospects, cash; not modelled here) and only deals still worth it afterwards are shown. "Load" puts the deal in the Trade Machine below,
@@ -151,13 +165,29 @@
   window.tradeFinderModel = () => { const m = model(); return m && { perWin: m.perWin, bT: m.bT, kGame: m.kGame, repl: m.repl }; };
   window.tradeFinderSearch = (team, goal, k, lg = true, pt = true) => (model() ? search(team, goal, k, lg, pt) : null);
   window.renderTradeFinder = function () {
-    if (!model()) return;
     const sel = $("#tf-team");
-    if (!sel.options.length) {
-      sel.innerHTML = Object.keys(M.by).filter((t) => M.L.teams[t]).sort().map((t) => `<option value="${t}">${t}</option>`).join("");
-      sel.value = M.by.ATL ? "ATL" : sel.options[0].value;
-      $("#tf-run").addEventListener("click", render);
-      $("#tf-asof").textContent = `live ratings as of ${M.L.asOf}`;
+    if (!sel) return;
+    if (!model()) {
+      const T = (window.BOOKER || {}).trade;
+      sel.innerHTML = Object.keys((T && T.teamNet) || {}).sort().map((t) => `<option value="${t}">${t}</option>`).join("");
+      sel.disabled = true; $("#tf-run").disabled = true;
+      $("#tf-body").innerHTML = `<p class="result-note">Trade finder data is not in this build; it returns with the next site rebuild.</p>`;
+      return;
+    }
+    if (!sel.options.length || sel.disabled) {
+      const teams = Object.keys(M.by).filter((t) => M.L.teams[t]).sort();
+      const machineA = $("#trade-team-a") && $("#trade-team-a").value;
+      sel.innerHTML = teams.map((t) => `<option value="${t}">${t}</option>`).join("");
+      sel.value = teams.includes(machineA) ? machineA : teams.includes("ATL") ? "ATL" : teams[0];
+      sel.disabled = false; $("#tf-run").disabled = false;
+      if (!sel.dataset.wired) {                         // wire once: button, and re-search on any control change
+        $("#tf-run").addEventListener("click", render);
+        ["#tf-team", "#tf-goal", "#tf-size", "#tf-legal", "#tf-partner"].forEach((id) => $(id).addEventListener("change", render));
+        sel.dataset.wired = "1";
+      }
+      $("#tf-asof").textContent = M.L.fallback
+        ? "preseason ratings and odds (live in-season data not in this build)"
+        : `live ratings as of ${M.L.asOf}`;
     }
   };
 })();
