@@ -82,3 +82,16 @@ pi' = 5 pi / sum(pi); L' = (10 / sum_{i<j} pi'_i pi'_j) x sum_{i<j} pi'_i pi'_j 
 five); absorbed' = sum_i pi'_i A_i; D' = beta_<s (L' - absorbed'). Same models, seasons, bootstrap and
 seed. Whatever it shows, it cannot ship from this test (chosen after the outcome was read); a pass would
 only justify a new frozen test on 2026-27 outcomes.
+
+### 2026-12-15 — Amended (post hoc) result
+
+`python team_fit_test.py --amend` (cache/team_fit_test_amend.json), same 150 team-seasons:
+B_face 9.362, +0.198 [+0.021, +0.375] (worse; the interval excludes 0 on the wrong side); B_free +0.061
+[-0.002, +0.139]; B_level +0.144 [-0.053, +0.349]. sd of D' 0.568 pts/100; corr(D', baseline residual)
+-0.046. Fixing the scale did not reveal a signal: the change in lineup fit does not predict what the
+preseason forecast misses, and adding it at its stint-level size makes season forecasts worse.
+
+Reading (HYPOTHESIS): the stint-level fit is real within seasons but small (~0.5 pts/100 of team-level
+change, about 1.4 wins) next to the preseason error (9.2 wins), and a skills-based fit built on last
+season's profiles moves with roster change in ways the ratings already price. Nothing ships; the fit
+stays a WOWY description.

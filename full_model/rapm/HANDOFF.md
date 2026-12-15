@@ -509,6 +509,12 @@ Player/skill:
   every variant. Switch `sequential.ROOKIE_PRIOR` left at None. See 0.10.
 
 Team/game:
+- (2026-12-15) **Lineup fit in the preseason team forecast** (`team_fit_test.py`, plan
+  `docs/preregistrations/2026-12-15-team-fit-preseason.md`): the stint-level own fit (beta .52) as a
+  team-season CHANGE in fit (new rotation's expected fit minus the fit already absorbed in the players'
+  ratings), added at face value: wins RMSE 9.164 -> 9.304, +0.140 [-0.015, +0.295] (90%, n 150,
+  2022-26): no ship. Post-hoc scale fix: +0.198 [+0.021, +0.375], worse. corr(change in fit, baseline
+  residual) -0.04. The fit stays WOWY description only.
 - DNA/PCA style-vector matchup features for game odds: NULL leak-free (the apparent win was
   within-season leakage). Size/rebounding edges, 3-point-variance underdog effect (upset rates
   dead flat across dog 3-rate terciles), pace for win-prob, star-defense × heliocentric

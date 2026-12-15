@@ -1,7 +1,8 @@
 """Pre-registered test: lineup fit in the preseason team forecast.
 Plan: docs/preregistrations/2026-12-15-team-fit-preseason.md (frozen at 57a3b67 before this ran).
 
-Run:  python team_fit_test.py      -> cache/team_fit_test.json
+Run:  python team_fit_test.py           -> cache/team_fit_test.json        (frozen plan)
+      python team_fit_test.py --amend   -> cache/team_fit_test_amend.json  (post-hoc scale fix)
 """
 import json
 
@@ -16,6 +17,9 @@ CACHE = pi.CACHE
 SCORED = list(range(2022, 2027))
 TRAIN0 = 2021
 FEATS = lf.FEATS
+import sys
+AMEND = "--amend" in sys.argv          # post-hoc amendment (see the plan's amendment section)
+TAG = "_amend" if AMEND else ""
 
 
 def S_mat(s):
@@ -66,7 +70,12 @@ def team_rows(data):
             pids = g.PLAYER_ID.astype(int).to_numpy(); pres = g.proj_pres.to_numpy(float)
             Xg = np.array([X.get(p, zero) for p in pids])
             M = Xg @ S @ Xg.T
-            L = 0.5 * (pres @ M @ pres - np.sum(pres ** 2 * np.diag(M)))     # sum_{i<j} pi_i pi_j f_ij
+            if AMEND:            # post-hoc amendment: shares scaled to a five, 10 expected pairs
+                pres = 5.0 * pres / pres.sum()
+                npair = 0.5 * (pres.sum() ** 2 - np.sum(pres ** 2))
+                L = (10.0 / npair) * 0.5 * (pres @ M @ pres - np.sum(pres ** 2 * np.diag(M)))
+            else:
+                L = 0.5 * (pres @ M @ pres - np.sum(pres ** 2 * np.diag(M)))     # sum_{i<j} pi_i pi_j f_ij
             ab = float(np.sum(pres * np.array([A.get(p, 0.0) for p in pids])))
             aw = data.ACTUAL_WINS.get((t, s))
             if aw is None or t not in pre.index:
@@ -118,8 +127,8 @@ def main():
                     "corr_L_absorbed": round(float(np.corrcoef(sc.L, sc.absorbed)[0, 1]), 3)}
     g = res["B_face"]
     res["decision"] = ("PASS" if g["ci90"][1] < 0 and g["diff"] <= -0.10 else "no ship")
-    (CACHE / "team_fit_test.json").write_text(json.dumps(res, indent=1))
-    T.to_csv(CACHE / "team_fit_rows.csv", index=False)
+    (CACHE / f"team_fit_test{TAG}.json").write_text(json.dumps(res, indent=1))
+    T.to_csv(CACHE / f"team_fit_rows{TAG}.csv", index=False)
     print(json.dumps(res, indent=1))
 
 
