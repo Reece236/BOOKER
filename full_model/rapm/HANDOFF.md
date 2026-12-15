@@ -321,6 +321,14 @@ Ratings rebuilt 2017-2026 (totals r .999 with the old file, max |diff| 1.2; pre-
 offense tightening), the sequential filter's O/D noise, `SKILL_NUDGE` (0.5, added to the
 offense prior after the split) and `DEF_NUDGE` (off).
 
+**Independent-arbiter check** (`od_arbiter_check.py` -> `docs/od_independent_arbiter.json`; referee
+point: the gap ridge is trained on the same O/D RAPM code that scores it). Against next-season RAW
+on-court offense/defense (pts scored/allowed per 100 while on the floor vs league; the ridge never
+saw it), n 1,739, 90% player-cluster bootstrap: DEFENSE post-fix minus pre-fix +.029 [+.005, +.052],
+post-fix minus DARKO +.064 [+.035, +.093]; OFFENSE post minus pre +.009 [-.009, +.026], minus DARKO
++.011 [-.011, +.035] (not distinguishable). The defensive gain holds off the training arbiter; most
+of the offensive gain does not.
+
 ## 1. Environment & operational gotchas (read first, saves hours)
 
 - **Python**: `OMP_NUM_THREADS=3 /Users/reececalvin/BOOKER/BOOKER/.venv_rapm/bin/python`,
