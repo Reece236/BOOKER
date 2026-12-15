@@ -367,6 +367,74 @@ def t_team(panel, data, metrics):
     return out
 
 
+def t_odfix(panel, data):
+    """Full diagnostics of the 2026-12-15 offense/defense prior fix (forecast/od_prior.py).
+    Aggregates only. Reads the gate (docs/od_gate_results.json), the independent-arbiter check
+    (docs/od_independent_arbiter.json), the pre-fix ratings backup, and recomputes the priors."""
+    from forecast import bookerformer as bf
+    out = {}
+    g = HERE / "docs" / "od_gate_results.json"
+    if g.exists():
+        G = json.loads(g.read_text())
+        out["gate"] = {"n": G["configs"]["share"]["n"], "cvR": G["cv_alpha"], "cvN": G["cv_n"],
+                       "configs": [{"name": k, **{x: v.get(x) for x in (
+                           "total_vs_rapm", "total_vs_pm", "off_vs_orapm", "def_vs_drapm", "od_corr",
+                           "team_net_rmse", "team_wins_rmse", "vs_share", "by_season_off", "by_season_def")}}
+                                   for k, v in G["configs"].items()]}
+    a = HERE / "docs" / "od_independent_arbiter.json"
+    if a.exists():
+        out["arbiter"] = json.loads(a.read_text())
+    # pre vs post on the benchmark O/D test (same rows, prior-free O/D RAPM next season)
+    pre = CACHE / "booker_bookerformer_ratings.pre_odfix.csv"
+    if pre.exists():
+        r = pd.read_csv(pre)[["PLAYER_ID", "season", "impact_off", "impact_def", "impact_total"]].rename(
+            columns={"impact_off": "PRE_off", "impact_def": "PRE_def", "impact_total": "PRE"})
+        P = pairs(panel.merge(r, on=["PLAYER_ID", "season"], how="left"))
+        d = P.dropna(subset=["BOOKER_off", "BOOKER_def", "PRE_off", "PRE_def", "T_off", "T_def", "T_rapm", "T_pm"])
+        rows = {}
+        for side, t in (("off", "T_off"), ("def", "T_def")):
+            dd = d.rename(columns={f"BOOKER_{side}": "NEW", f"PRE_{side}": "OLD"})
+            rows[side] = boot_rhos(dd, ["NEW", "OLD"], t, base="NEW", n=500)
+        for t in ("T_rapm", "T_pm"):
+            rows[t] = boot_rhos(d.rename(columns={"BOOKER": "NEW", "PRE": "OLD"}), ["NEW", "OLD"], t, base="NEW", n=500)
+        q = panel[panel.minutes >= MIN_MIN].merge(r, on=["PLAYER_ID", "season"])
+        out["prePost"] = {"n": int(len(d)), "tests": rows,
+                          "odCorrOld": r4(rho(q.PRE_off, q.PRE_def)), "odCorrNew": r4(rho(q.BOOKER_off, q.BOOKER_def)),
+                          "totalCorr": r4(float(np.corrcoef(q.PRE, q.BOOKER)[0, 1])),
+                          "maxTotalMove": r4(float((q.PRE - q.BOOKER).abs().max())),
+                          "medOffMove": r4(float((q.BOOKER_off - q.PRE_off).abs().median()))}
+    # the priors themselves, old split vs new, for each rating season (players >= 1000 min)
+    keep = (bf.OD_PRIOR, bf.OD_GAP_SCALE)
+    pri = []
+    try:
+        for s in range(2018, 2027):
+            train = [x for x in range(s - bf.TRAIN_WINDOW + 1, s + 1) if x in data.STINTS]
+            mins = dict(zip(data.PLAYERS[s].PLAYER_ID, data.PLAYERS[s].MINUTES))
+            res = {"season": s}
+            for lab, mode, sc in (("old", "share", 1.0), ("new", "gap", keep[1] if keep[0] == "gap" else 2.0)):
+                bf.OD_PRIOR, bf.OD_GAP_SCALE = mode, sc
+                fd = bf.prepare_data(data, train, s + 1)
+                m = np.array([mins.get(p, 0) >= MIN_MIN for p in fd.pids])
+                po, pd_ = fd.prior_off[m], fd.prior_def[m]
+                res[lab + "Corr"] = r4(rho(po, pd_))
+                res[lab + "Opp"] = r4(float(np.mean(np.sign(po) != np.sign(pd_))))
+                res[lab + "Sd"] = [r4(float(np.std(po))), r4(float(np.std(pd_)))]
+            pri.append(res)
+            print(f"  priors {s}: corr old {res['oldCorr']} new {res['newCorr']}", flush=True)
+    finally:
+        bf.OD_PRIOR, bf.OD_GAP_SCALE = keep
+    out["priors"] = pri
+    # downstream: point-in-time scoreboard before / after
+    a, b = CACHE / "darko_comparison.csv.pre_odfix", CACHE / "darko_comparison.csv"
+    if a.exists() and b.exists():
+        A, Bc = pd.read_csv(a), pd.read_csv(b)
+        j = A.merge(Bc, on=["test", "model", "metric"], suffixes=("_old", "_new"))
+        j = j[j.model.str.contains("BOOKER|blend")]
+        out["downstream"] = [{"test": x.test, "model": x.model, "metric": x.metric, "old": r4(x.value_old),
+                              "new": r4(x.value_new), "n": int(x.n_new)} for x in j.itertuples()]
+    return out
+
+
 def point_in_time():
     p = CACHE / "darko_comparison.csv"
     if not p.exists():
@@ -400,6 +468,7 @@ def main():
         "disagree": t_disagree(C, core),
         "team": t_team(panel, data, have),
         "pointInTime": point_in_time(),
+        "odFix": t_odfix(panel, data),
     }
     # each metric on its OWN largest sample vs BOOKER (wider n, incl. BAYES / EPM)
     own = []
