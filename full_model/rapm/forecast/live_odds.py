@@ -101,8 +101,10 @@ def _pre_net_sd(pre):
     return (np.sqrt(v) / k).to_dict()
 
 
-def simulate_from(season, cutoff, delta_w=DELTA_W, sd_pow=SD_POW, n_sims=N_SIMS, seed=7):
-    """Odds as of the morning of `cutoff` (games ON the cutoff date are still to play)."""
+def simulate_from(season, cutoff, delta_w=DELTA_W, sd_pow=SD_POW, n_sims=N_SIMS, seed=7, bump=None):
+    """Odds as of the morning of `cutoff` (games ON the cutoff date are still to play).
+    `bump` {team: pts/100} shifts a team's net for the rest of the season and the playoffs
+    (trade-finder sensitivity; see title_sensitivity)."""
     g, pre, daily = _inputs(season)
     played = g[(g.DATE < cutoff) & g.HOME_WIN.notna()]
     left = g[~g.index.isin(played.index)]
@@ -130,6 +132,9 @@ def simulate_from(season, cutoff, delta_w=DELTA_W, sd_pow=SD_POW, n_sims=N_SIMS,
             scale = min(1.0, _current_share(season, pids, cutoff) / pres) if pres > 0 else 0.0
             net[idx[t]] += dfull * scale                   # rest of the regular season (and carried into net_s)
             po_delta[t] = dpo - dfull * scale              # playoffs: the full absence
+    for t, v in (bump or {}).items():
+        if t in idx:
+            net[idx[t]] += v
     frac_left = len(left) / max(1, len(g))
     sdmap = _pre_net_sd(pre)
     nsd = np.array([sdmap.get(t, 2.8) for t in teams]) * frac_left ** (0.5 * sd_pow)
@@ -175,6 +180,21 @@ def simulate_from(season, cutoff, delta_w=DELTA_W, sd_pow=SD_POW, n_sims=N_SIMS,
                          "net_po": (net + np.array([ps.PLAYOFF_TOP7_W * top7.get(t, 0.0) + po_delta.get(t, 0.0)
                                                     for t in teams])).round(2),
                          "po_out": [", ".join(n for n in out_po if team_of.get(pi.norm_name(n)) == t) for t in teams]})
+
+
+BUMP = 1.5
+
+
+def title_sensitivity(season, cutoff, base):
+    """Per-team title odds with that team's net moved +/-BUMP (same seed: common random numbers),
+    so the trade finder can move a team's odds along its OWN curve instead of a cross-team fit."""
+    rows = []
+    b0 = base.set_index("team").p_champ
+    for t in base.team:
+        up = simulate_from(season, cutoff, bump={t: BUMP}).set_index("team").p_champ[t]
+        dn = simulate_from(season, cutoff, bump={t: -BUMP}).set_index("team").p_champ[t]
+        rows.append({"team": t, "bump": BUMP, "p_champ": float(b0[t]), "p_up": float(up), "p_down": float(dn)})
+    return pd.DataFrame(rows)
 
 
 def _actual_top8(g):
@@ -270,6 +290,10 @@ def main():
     o = simulate_from(season, today)
     out = CACHE / f"live_odds_{season}.csv"
     o.to_csv(out, index=False)
+    if "--no-sensitivity" not in sys.argv:
+        sens = title_sensitivity(season, today, o)
+        sens.to_csv(CACHE / f"live_title_sensitivity_{season}.csv", index=False)
+        print(f"  title sensitivity (+/-{BUMP} net): {len(sens)} teams")
     H = history(season, today, o)
     print(f"  live odds history: {H.date.nunique()} days")
     top = o.sort_values("p_champ", ascending=False).head(5)

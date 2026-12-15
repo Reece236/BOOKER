@@ -291,7 +291,7 @@
     if (v === "teams") renderTeamsGrid();
     if (v === "more") renderMore();
     if (v === "forecast") renderForecast();
-    if (v === "trade") renderTrade();
+    if (v === "trade") { renderTrade(); if (window.renderTradeFinder) window.renderTradeFinder(); }
     if (v === "lineup") renderLineup();
     if (v === "trajectory") renderTrajectory();
     if (v === "gameodds") renderGameOdds();

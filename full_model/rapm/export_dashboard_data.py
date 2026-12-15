@@ -300,6 +300,52 @@ def load_enhanced_players():
     return out
 
 
+def _trade_live(season, players, abbr):
+    """Live in-season inputs for the trade finder (assets/tradefinder.js): each player's current
+    BOOKER rating and expected minutes share from the game-by-game filter (forecast/sequential.py),
+    and each team's record, games left and title odds (forecast/live_odds.py). The filter's
+    midseason rating ranks rest-of-season value better than the preseason prior (compare_darko.py:
+    .435 vs .386 vs rest-of-season pure RAPM), so trades made in-season are valued on it."""
+    try:
+        sp = CACHE / f"seq_players_{season}.parquet"
+        lo = _read(CACHE / f"live_odds_{season}.csv")
+        if not sp.exists() or lo is None or not len(lo):
+            return None
+        S = pd.read_parquet(sp)
+        asof = str(lo.date.max())
+        nxt = S[S.date > asof]
+        cur = (nxt.sort_values("date").groupby("PLAYER_ID").head(1) if len(nxt)
+               else S.sort_values("date").groupby("PLAYER_ID").tail(1))
+        lo = lo[lo.date == lo.date.max()]
+        try:
+            from forecast import minutes_share as ms
+            repl = float(ms.load(season).repl.iloc[0])
+        except Exception:
+            repl = -0.75
+        rated = {int(r.PLAYER_ID): (float(r.o), float(r.d), float(r.share), str(r.team)) for r in cur.itertuples()}
+        pl = {}
+        for p in players:
+            v = rated.get(int(p["pid"]))
+            if v:
+                pl[str(p["pid"])] = [round(v[0], 2), round(v[1], 2), round(v[2], 3)]
+        teams = {}
+        sens = _read(CACHE / f"live_title_sensitivity_{season}.csv")
+        sens = sens.set_index("team") if sens is not None and len(sens) else None
+        for r in lo.itertuples():
+            teams[r.team] = {"w": int(r.w), "l": int(r.l), "gp": int(r.gp), "left": int(82 - r.gp),
+                             "projWins": float(r.proj_wins), "pChamp": float(r.p_champ),
+                             "pPlayoff": float(r.p_playoff), "netNow": float(r.net_now)}
+            if sens is not None and r.team in sens.index:     # live_odds.title_sensitivity: same-seed +/-bump sims
+                x = sens.loc[r.team]
+                teams[r.team].update({"pChampBase": float(x.p_champ), "pUp": float(x.p_up),
+                                      "pDown": float(x.p_down), "bump": float(x.bump)})
+        return {"asOf": asof, "repl": round(repl, 3), "players": pl, "teams": teams,
+                "source": "sequential filter (pre-game rating and expected share) + live_odds"}
+    except Exception as exc:
+        print(f"trade live block skipped: {exc}")
+        return None
+
+
 def load_trade():
     try:
         from forecast import player_impacts as pi
@@ -424,6 +470,7 @@ def load_trade():
             "maxAssets": 6,
             "capRules": cv.cap_rules_payload(),
             "inflation": cv.inflation_table(),
+            "live": _trade_live(season, players, abbr),
         }
     except Exception as exc:
         print(f"trade payload skipped: {exc}")
