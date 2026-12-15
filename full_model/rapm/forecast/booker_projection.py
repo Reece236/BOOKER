@@ -17,6 +17,8 @@ Output cache/booker_proj.csv: proj_for_season, PLAYER_ID, proj_impact.
 from __future__ import annotations
 from pathlib import Path
 
+import os
+
 import numpy as np
 import pandas as pd
 
@@ -39,6 +41,36 @@ FEATS = ["impact_off", "impact_def", "imp_prev", "shot_making", "three_rate", "r
          # impact, year-over-year impact/skill/minutes deltas. OOS: small consistent
          # gain, stacks with the debiased target; a 3rd year adds nothing.
          "imp_prev2", "d_imp", "d_three_rate", "d_shot_making", "min_prev"]
+
+
+# Draft slot for young players (plan docs/preregistrations/2026-12-15-draft-slot-in-proj.md).
+# BOOKER_PROJ_DRAFT=1 adds young / young x log(pick) / young x years-in-league to FEATS.
+DRAFT = os.environ.get("BOOKER_PROJ_DRAFT", "0") == "1"
+DRAFT_FEATS = ["young", "young_lpick", "young_yp"]
+
+
+def _draft_feats(X):
+    """young = yp <= 4 and age < 26; yp = season - draft_year (drafted) or seasons since the first
+    BookerData season (undrafted); log(pick), undrafted = log(61). Name join as sequential._draft_picks."""
+    from . import player_impacts as pi_
+    dh = pd.read_csv(CACHE / "draft_history.csv")
+    dh["nm"] = dh.player.map(pi_.norm_name)
+    dh = dh.sort_values("draft_year").drop_duplicates("nm")
+    pick = dict(zip(dh.nm, dh.pick)); dyear = dict(zip(dh.nm, dh.draft_year))
+    first = {}
+    for f in sorted(CACHE.glob("players_20[0-9][0-9].csv")):
+        s_ = int(f.stem.split("_")[1])
+        for p_ in pd.read_csv(f, usecols=["PLAYER_ID"]).PLAYER_ID:
+            first.setdefault(int(p_), s_)
+    nm = X.player.map(pi_.norm_name)
+    yp = np.where(nm.map(dyear).notna(), X.season - nm.map(dyear),
+                  X.season - X.PLAYER_ID.map(first).fillna(X.season) + 1)
+    young = ((yp <= 4) & (X.age < 26)).astype(float)
+    lp = np.log(nm.map(pick).fillna(61).clip(1, 61).astype(float))
+    X["young"] = young
+    X["young_lpick"] = young * lp
+    X["young_yp"] = young * yp
+    return X
 
 
 def _L(f, cols):
@@ -134,7 +166,7 @@ def _lob_scores(X):
     return out
 
 
-def build():
+def build(out_path=None):
     # RIDGE, not gradient boosting: OOS accuracy is a statistical tie (.358 vs .361
     # Spearman) but trees compress the tails (rare extreme seasons regress to the
     # training mass -- Jokic +15.7 forecast +7.4, absurd), while the linear model
@@ -143,6 +175,9 @@ def build():
     from sklearn.preprocessing import StandardScaler
     X = _panel()
     X["lob_score"] = _lob_scores(X)
+    feats = FEATS + (DRAFT_FEATS if DRAFT else [])
+    if DRAFT:
+        X = _draft_feats(X)
     # on/off gap: real on-court net minus the isolated rating. The 2026-07 bias
     # audit showed a calibrated dose of on-court reality predicts next season
     # beyond the isolated impact (resid corr +0.17 vs pure RAPM, both arbiters,
@@ -239,10 +274,10 @@ def build():
         tr["y_tgt"] = (wi * tr.y_imp
                        + wo * np.where(bp, tr.y_pure * sp_, tr.y_imp)
                        + wo * np.where(br, tr.y_real * sr_, tr.y_imp))
-        med = tr[FEATS].median().fillna(0.0)   # early folds: imp_prev2 all-NaN
-        sc = StandardScaler().fit(tr[FEATS].fillna(med))
-        m = Ridge(alpha=10.0).fit(sc.transform(tr[FEATS].fillna(med)), tr.y_tgt)
-        pred = m.predict(sc.transform(te[FEATS].fillna(med)))
+        med = tr[feats].median().fillna(0.0)   # early folds: imp_prev2 all-NaN
+        sc = StandardScaler().fit(tr[feats].fillna(med))
+        m = Ridge(alpha=10.0).fit(sc.transform(tr[feats].fillna(med)), tr.y_tgt)
+        pred = m.predict(sc.transform(te[feats].fillna(med)))
         gam = np.zeros(len(CFEATS))
         tr_p, tr_f, tr_a = [], [], []
         for t in made:
@@ -279,8 +314,9 @@ def build():
         gtxt = " ".join(f"{f}={g:+.2f}" for f, g in zip(CFEATS, gam))
         print(f"  proj for {s+1}: {len(te)} players (trained on {len(tr)} pairs; {gtxt})")
     out = pd.DataFrame(rows)
-    out.to_csv(OUT, index=False)
-    print(f"wrote {OUT} ({len(out)} rows)")
+    path = out_path or OUT
+    out.to_csv(path, index=False)
+    print(f"wrote {path} ({len(out)} rows)")
     return out
 
 

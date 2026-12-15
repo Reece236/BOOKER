@@ -37,3 +37,23 @@ Ship arm B as PROJ (the new default) only if
 Otherwise PROJ is unchanged. Verdict words: these seasons' outcomes have been read by earlier work, so
 a pass is "validated on seen seasons; first forward test 2027"; a fail with a spanning interval is "not
 distinguishable at this sample size".
+
+---
+
+### 2026-12-15 — Result: no ship
+
+`draft_proj_test.py` (cache/draft_proj_test.json). Arm A reproduces the production `booker_proj.csv`
+exactly. n 1,342 pairs (>= 1000 min both seasons), forecasts 2020-2026, rho(B) - rho(A), 90%:
+
+| group | n | vs next pure RAPM | vs next real +/- |
+|---|---|---|---|
+| young, age < 25 (primary) | 534 | +.0001 [-.0037, +.0038] | +.0010 [-.0024, +.0046] |
+| all | 1,342 | -.0003 [-.0019, +.0012] | -.0001 [-.0016, +.0015] |
+| second season (yp 1 -> 2) | 109 | -.0016 [-.0174, +.0135] | +.0006 [-.0129, +.0140] |
+
+Not distinguishable at this sample size; rule 1 fails. Among young players with a full season of
+minutes, draft slot adds nothing PROJ does not already get from the rating, age and box skills.
+
+Limitation noticed after the run (not a re-score): the >= 1000-minute filter removes the low-minute
+young players where draft slot should matter most. An exploratory look at PROJ's errors by age, years
+in the league, draft tier and minutes (including >= 250 minutes) follows; it cannot ship anything.
