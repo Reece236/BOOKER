@@ -515,6 +515,12 @@ Team/game:
   ratings), added at face value: wins RMSE 9.164 -> 9.304, +0.140 [-0.015, +0.295] (90%, n 150,
   2022-26): no ship. Post-hoc scale fix: +0.198 [+0.021, +0.375], worse. corr(change in fit, baseline
   residual) -0.04. The fit stays WOWY description only.
+- (2026-12-15) **Fit-adjusted player ratings** (`fit_adjusted_test.py`, plan
+  `docs/preregistrations/2026-12-15-fit-adjusted-ratings.md`): rating - absorbed fit + expected fit on the
+  next roster, vs next-season pure RAPM +.002 [-.003, +.007] and real +/- +.001 [-.004, +.006] (90%,
+  n 960, 2021-25): no ship. Direction is right (context-free arm hurts stayers -.007/-.016, movers lean
+  +.005/+.008) but the per-player adjustment is sd 0.22 pts/100. Lineup fit is real at stint level and
+  too small to move player or team forecasts; don't retry without a much larger fit signal.
 - DNA/PCA style-vector matchup features for game odds: NULL leak-free (the apparent win was
   within-season leakage). Size/rebounding edges, 3-point-variance underdog effect (upset rates
   dead flat across dog 3-rate terciles), pace for win-prob, star-defense × heliocentric

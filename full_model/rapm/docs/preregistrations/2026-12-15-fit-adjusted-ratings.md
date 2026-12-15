@@ -37,3 +37,25 @@ reps, seed 20261215, 90% intervals of rho(arm) - rho(A). Subgroups reported: tea
   at this sample size".
 - Size note, stated now: per-player fit terms are small next to rating spread (sd ~2.5), so a null is
   the expected outcome; the movers subgroup is where any effect should show first.
+
+---
+
+### 2026-12-15 — Result: no ship
+
+`fit_adjusted_test.py` (cache/fit_adjusted_test.json): 960 player-season pairs (222 team-changers),
+rating seasons 2021-25, Spearman, rho(arm) - rho(A) with 90% player-cluster bootstrap:
+
+| group | arm | vs next pure RAPM | vs next real +/- |
+|---|---|---|---|
+| all | C (primary) | +.002 [-.003, +.007] | +.001 [-.004, +.006] |
+| all | B (context-free) | -.004 [-.008, +.001] | -.011 [-.017, -.005] |
+| team-changers | C | +.005 [-.010, +.019] | +.008 [-.004, +.023] |
+| stayers | B | -.007 [-.011, -.002] | -.016 [-.023, -.009] |
+| stayers | C | -.000 [-.005, +.005] | -.001 [-.006, +.004] |
+
+Decision: no ship (C's interval spans 0 on both arbiters): not distinguishable at this sample size.
+The pattern runs the way real fit would (removing absorbed fit hurts players who stay in the same
+context; adding the expected new-context fit restores it; team-changers lean positive), but the
+adjustment is tiny: sd of beta x (E - A) 0.22 pts/100 against a rating sd of 2.80.
+(Bookkeeping fix after the run: the movers count was overwritten in the JSON by the subgroup block;
+renamed `n_movers`, re-run, identical results.)
