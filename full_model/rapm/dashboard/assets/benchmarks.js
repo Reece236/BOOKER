@@ -174,6 +174,81 @@
       a split that is measured should be near 0 or negative (good offensive players tend to be slightly worse defenders); a split driven by the box prior reads positive.</p></div>`;
   }
 
+  /* ---- offense/defense prior fix: full diagnostics (benchmarks.py t_odfix) ---- */
+  function odFix() {
+    const F = B.odFix;
+    if (!F || !F.gate) return "";
+    const G = F.gate, cf = G.configs, ship = "gap x2";
+    const nm = { "share": "share (old)", "equal": "equal T/2", "gap x1": "gap ×1", "gap x1.5": "gap ×1.5", "gap x2": "gap ×2 (shipped)", "gap x3": "gap ×3" };
+    const sweep = cf.map((c) => `<tr${c.name === ship ? ' class="bm-us"' : ""}><td class="col-text">${nm[c.name] || c.name}</td>
+      <td>${f3(c.off_vs_orapm)}</td><td>${f3(c.def_vs_drapm)}</td><td>${f3(c.total_vs_rapm)}</td><td>${f3(c.total_vs_pm)}</td>
+      <td>${sg3(c.od_corr)}</td><td>${f2(c.team_wins_rmse)}</td></tr>`).join("");
+    const lab = { off_vs_orapm: "Offense → next-season O-RAPM", def_vs_drapm: "Defense → next-season D-RAPM", total_vs_rapm: "Total → next-season RAPM", total_vs_pm: "Total → next-season +/-" };
+    const vs = (name) => (cf.find((c) => c.name === name) || {}).vs_share || {};
+    const diffRows = Object.keys(lab).map((k) => {
+      const a = vs(ship)[k] || {}, e = vs("equal")[k] || {};
+      const cell = (x) => x.ci90 ? `${sg3(x.diff)} <span class="ci">90% [${sg3(x.ci90[0])}, ${sg3(x.ci90[1])}] · 95% [${sg3(x.ci95[0])}, ${sg3(x.ci95[1])}]</span>` : "—";
+      return `<tr><td class="col-text">${lab[k]}</td><td>${cell(a)}</td><td>${cell(e)}</td></tr>`; }).join("");
+    const A = F.arbiter, arbRows = A ? ["off", "def"].map((side) => {
+      const r = A[side], c = (m) => r[m] ? `${sg3(r[m].booker_minus)} <span class="ci">[${sg3(r[m].ci90[0])}, ${sg3(r[m].ci90[1])}]</span> ${r[m].ci90[0] > 0 ? '<span class="pos">new ahead</span>' : r[m].ci90[1] < 0 ? '<span class="neg">behind</span>' : '<span class="bm-tie">tie</span>'}` : "—";
+      return `<tr><td class="col-text">${side === "off" ? "Offense → next-season on-court offense" : "Defense → next-season on-court defense"}</td><td>${f3(r.BOOKER.rho)}</td><td>${c("PRE")}</td><td>${c("DARKO")}</td><td>${c("LEBRON")}</td></tr>`; }).join("") : "";
+    const priRows = (F.priors || []).map((r) => `<tr><td class="col-text">${r.season - 1}-${String(r.season).slice(2)}</td><td>${f2(r.oldCorr)}</td><td>${f2(r.newCorr)}</td><td>${pct(r.oldOpp)}</td><td>${pct(r.newOpp)}</td></tr>`).join("");
+    const P = F.prePost || {};
+    const dn = (F.downstream || []).filter((r) => /BOOKER/.test(r.model)).map((r) => {
+      const better = r.metric.includes("logloss") || r.metric.includes("rmse") ? r.new < r.old : r.new > r.old;
+      return `<tr><td class="col-text">${r.test}: ${r.model.replace("BOOKER_seq", "BOOKER game-by-game").replace("BookerFormer_prior", "preseason prior")}</td><td class="col-text bm-fam">${r.metric.replace(/_/g, " ")}</td><td>${f3(r.old)}</td><td class="${better ? "pos" : r.new === r.old ? "" : "neg"}">${f3(r.new)}</td><td>${r.n}</td></tr>`; }).join("");
+    return `<div class="panel bm-odfix"><h3 class="panel-title">Offense/defense fix: full diagnostics <span class="panel-hint">shipped 2026-12-15 · forecast/od_prior.py · gate: od_gate.py</span></h3>
+      <p class="lede" style="font-size:13.5px"><b>The bug.</b> BOOKER's box-score prior split a player's total T as T×s offense and T×(1−s) defense (s between .22 and .78). Both halves took T's sign, so every good player started with a good-offense <i>and</i> a good-defense prior,
+      and a below-average playmaker got the <i>more</i> negative offense prior. The old priors' O and D correlate about ${f2(((F.priors || [])[0] || {}).oldCorr)} every season, and the fitted ratings inherited ${sg3(P.odCorrOld)}.
+      <b>The fix.</b> Keep T and move only the split: O = (T + G)/2, D = (T − G)/2, with the gap G = 2 × a ridge from 16 box rates to prior-free O-RAPM minus D-RAPM, trained on earlier seasons (held-out season r ${f3(G.cvR && G.cvR["1000"])}, n ${G.cvN}).
+      <b>Verdict:</b> the ×2 scale was picked on these seasons, so this is validated on seen seasons; the first forward test is ratings through 2025-26 against 2026-27.</p>
+      <div class="panel"><h3 class="panel-title">Gate sweep <span class="panel-hint">${G.n} player-seasons, ratings 2016-17 → 2024-25 vs the next season · Spearman</span></h3>
+      ${table(`<th class="col-text">Split</th><th>O</th><th>D</th><th>total vs RAPM</th><th>total vs +/-</th><th>corr(O,D)</th><th>team wins RMSE</th>`, sweep)}
+      <p class="result-note">Rule, written before the run: ship the gap scale with the best O + D, if O and D each beat the old split, the total drops ≤ .01 and team wins RMSE rises ≤ 0.1. "equal T/2" is the no-information split.</p></div>
+      <div class="breakdown-grid">
+      <div class="panel"><h3 class="panel-title">O and D accuracy by split</h3><div class="chart-box"><canvas id="bm-od-sweep"></canvas></div></div>
+      <div class="panel"><h3 class="panel-title">Season by season <span class="panel-hint">ρ vs next-season O-RAPM / D-RAPM</span></h3><div class="chart-box"><canvas id="bm-od-season"></canvas></div>
+      <p class="result-note">Offense improves in every season; defense in all but one.</p></div></div>
+      <div class="panel"><h3 class="panel-title">Change against the old split <span class="panel-hint">paired player-cluster bootstrap, same ${G.n} rows</span></h3>
+      ${table(`<th class="col-text">Test</th><th>gap ×2 (shipped) − old</th><th>equal T/2 − old</th>`, diffRows)}
+      <p class="result-note">The total is untouched by design; the split carries the whole change. Equal halves (no box information) move offense ${sg3((vs("equal").off_vs_orapm || {}).diff)} and defense ${sg3((vs("equal").def_vs_drapm || {}).diff)}: removing the coupling alone does little, so the gain comes from the box information in G.</p></div>
+      ${A ? `<div class="panel"><h3 class="panel-title">Against an arbiter the fix never saw <span class="panel-hint">next-season raw on-court O/D per 100 vs league · n ${A.n} · 90% intervals</span></h3>
+      ${table(`<th class="col-text">Test</th><th>new ρ</th><th>new − old</th><th>new − DARKO</th><th>new − LEBRON</th>`, arbRows)}
+      <p class="result-note">The gap ridge is trained on prior-free O/D RAPM, the same estimator the gate scores with. Raw on-court numbers are a check it did not see (they carry teammate context of their own).
+      <b>Defense holds up; most of the offensive gain does not</b> (not distinguishable here).</p></div>` : ""}
+      <div class="breakdown-grid">
+      <div class="panel"><h3 class="panel-title">The priors themselves <span class="panel-hint">players ≥${B.minMinutes} min · Spearman of prior O with prior D</span></h3>
+      ${table(`<th class="col-text">Rating season</th><th>corr old</th><th>corr new</th><th>opposite signs, old</th><th>new</th>`, priRows)}
+      <p class="result-note">"Opposite signs" = share of players whose O and D priors point different ways (old: only via the separate offensive skill nudge).</p></div>
+      <div class="panel"><h3 class="panel-title">What moved in the published ratings</h3>
+      ${table(`<th class="col-text">Measure</th><th>value</th>`, [["corr(O, D), before", sg3(P.odCorrOld)], ["corr(O, D), after", sg3(P.odCorrNew)], ["totals before vs after, r", f3(P.totalCorr)], ["largest total change (pts/100)", f2(P.maxTotalMove)], ["median offense change (pts/100)", f2(P.medOffMove)]].map(([a, b]) => `<tr><td class="col-text">${a}</td><td>${b}</td></tr>`).join(""))}
+      <p class="result-note">Ratings 2016-17 through 2025-26, players ≥${B.minMinutes} min. Totals barely move, so defense moves by about the same amount the other way.</p></div></div>
+      <div class="panel"><h3 class="panel-title">Downstream, before and after <span class="panel-hint">compare_darko.py, re-run on the rebuilt ratings</span></h3>
+      ${table(`<th class="col-text">Model</th><th class="col-text">metric</th><th>before</th><th>after</th><th>n</th>`, dn)}
+      <p class="result-note">Log loss and RMSE: lower is better; Spearman: higher is better. Changes this small are description only (no intervals).</p></div>
+      <p class="result-note">Not yet re-tuned under the new split: the low-usage offense prior tightening, the in-season filter's O/D noise, the offensive skill nudge (0.5).</p></div>`;
+  }
+  function odFixCharts() {
+    const F = B.odFix; if (!F || !F.gate) return;
+    const cf = F.gate.configs;
+    chart("#bm-od-sweep", { type: "line",
+      data: { labels: cf.map((c) => c.name.replace("x", "×")), datasets: [
+        { label: "offense", data: cf.map((c) => c.off_vs_orapm), borderColor: "#ed713a", backgroundColor: "#ed713a", pointStyle: "circle", pointRadius: 4 },
+        { label: "defense", data: cf.map((c) => c.def_vs_drapm), borderColor: "#2f5d8a", backgroundColor: "#2f5d8a", pointStyle: "rect", pointRadius: 4, borderDash: [5, 3] },
+        { label: "corr(O, D) (right)", data: cf.map((c) => c.od_corr), borderColor: "#8b8b8b", backgroundColor: "#8b8b8b", borderDash: [2, 3], yAxisID: "y2", pointRadius: 3 }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { position: "bottom" } },
+        scales: { y: { title: { display: true, text: "Spearman ρ" } }, y2: { position: "right", grid: { display: false }, title: { display: true, text: "corr(O, D)" } }, x: { grid: { display: false } } } } });
+    const o = cf.find((c) => c.name === "share"), n = cf.find((c) => c.name === "gap x2");
+    const yrs = Object.keys(o.by_season_off);
+    chart("#bm-od-season", { type: "line",
+      data: { labels: yrs.map((y) => `${y}→${+y + 1}`), datasets: [
+        { label: "offense, new", data: yrs.map((y) => n.by_season_off[y]), borderColor: "#ed713a", backgroundColor: "#ed713a", borderWidth: 3 },
+        { label: "offense, old", data: yrs.map((y) => o.by_season_off[y]), borderColor: "#ed713a", backgroundColor: "#ed713a", borderDash: [5, 3], borderWidth: 1.5 },
+        { label: "defense, new", data: yrs.map((y) => n.by_season_def[y]), borderColor: "#2f5d8a", backgroundColor: "#2f5d8a", borderWidth: 3, pointStyle: "rect" },
+        { label: "defense, old", data: yrs.map((y) => o.by_season_def[y]), borderColor: "#2f5d8a", backgroundColor: "#2f5d8a", borderDash: [5, 3], borderWidth: 1.5, pointStyle: "rect" }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { position: "bottom" } }, scales: { y: { title: { display: true, text: "Spearman ρ" } }, x: { grid: { display: false } } } } });
+  }
+
   function stickiness() {
     const rows = B.stickiness.map((r) => `<tr><td class="col-text">${chip(r.m)}</td><td>${r.n}</td><td>${f3(r.all)}</td><td>${f3(r.stay)}</td><td>${f3(r.move)}</td>
       <td class="${r.penalty > .08 ? "neg" : r.penalty < .03 ? "pos" : ""}">${f3(r.penalty)}</td></tr>`).join("");
@@ -240,10 +315,10 @@
       <p class="result-note">Betting market close on the same games: <b>${f3(mk)}</b>. Same win-prob model for both (rating margin + form + rest); only the player ratings change.</p></div>
       <div class="breakdown-grid"><div class="panel"><h3 class="panel-title">Preseason team wins <span class="panel-hint">RMSE per 82 games, lower is better</span></h3>
       ${table(`<th class="col-text">Model</th><th>wins RMSE</th><th>team-seasons</th>`, pre)}
-      <p class="result-note">Both use the same projected rosters and minutes; "full sim" is the published BOOKER preseason engine.</p></div>
+      <p class="result-note">Both use the same projected rosters and minutes; "full sim" is the published BOOKER preseason engine.</p></div></div>
       <div class="panel"><h3 class="panel-title">In-season player ratings <span class="panel-hint">Spearman with what happened after the cutoff, ≥500 later minutes</span></h3>
       ${table(`<th class="col-text">Cutoff → target</th><th>BOOKER (game by game)</th><th>DARKO</th><th>BOOKER, preseason prior only</th><th>n</th>`, plRows)}
-      <p class="result-note">This is DARKO's clearest edge: at midseason it has learned more from the first half than BOOKER has, because it also reads the box score game by game and BOOKER's in-season update reads only lineup scoring.</p></div></div></div>`;
+      <p class="result-note">This is DARKO's clearest edge: at midseason it has learned more from the first half than BOOKER has, because it also reads the box score game by game and BOOKER's in-season update reads only lineup scoring.</p></div></div>`;
   }
 
   function notes() {
@@ -272,11 +347,11 @@
       if (!d) { body.innerHTML = `<p class="lede">Benchmarks unavailable (data/benchmarks.js missing).</p>`; return; }
       B = d;
       body.innerHTML = summary() + scorecard() + headToHead() + bySeason() + subgroups() +
-        `<div class="breakdown-grid">${horizon()}${topN()}</div>` + odSplit() +
+        `<div class="breakdown-grid">${horizon()}${topN()}</div>` + odSplit() + odFix() +
         `<div class="breakdown-grid">${stickiness()}${team()}</div>` + disagree() + similarity() + pointInTime() + notes();
       forest("#bm-forest-rapm", B.forward.targets.T_rapm.by);
       forest("#bm-forest-pm", B.forward.targets.T_pm.by);
-      seasonChart(); horizonChart();
+      seasonChart(); horizonChart(); odFixCharts();
     });
   };
 })();
