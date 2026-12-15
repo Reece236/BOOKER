@@ -11,7 +11,8 @@ missing games are added as PLACEHOLDER=1 rows (a balanced cycle, each team exact
 games, mid-December) so the season sim still plays 82. Re-run after the league
 publishes them to get the real matchups.
 
-Cup knockouts: quarterfinals and semifinals count toward the 82, the final does not. After
+Cup knockouts: quarterfinals and semifinals count toward the 82, the final does not (it is
+dropped: ESPN lists it as 'NBA Cup Championship', a season.type 2 event). After
 the group stage the 22 eliminated teams get their 2 games, and the 8 quarterfinal teams
 are 1 short (a semifinal for the winners, a consolation game for the losers) until the
 bracket resolves. Those 4 are PLACEHOLDER rows that follow the bracket: once a
@@ -85,6 +86,9 @@ def fetch(season):
         time.sleep(0.5)
     g = pd.DataFrame(rows.values())
     g = g[(g.HOME != "TBD") & (g.AWAY != "TBD")]
+    # the Cup final is listed as a regular-season event but counts toward neither the 82,
+    # the standings nor player stats; keeping it gives the finalists 83 and blocks --write
+    g = g[~g.CUP.fillna("").str.contains("Championship|Final$", regex=True)]
     g["PLACEHOLDER"] = 0
     per = pd.concat([g.HOME, g.AWAY]).value_counts()
     need = {t: 82 - int(per[t]) for t in sorted(per[per < 82].index)}
