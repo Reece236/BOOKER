@@ -1,0 +1,62 @@
+{
+ "n": 1739,
+ "arbiter": "next-season raw on-court O/D per 100 vs league",
+ "off": {
+  "BOOKER": {
+   "rho": 0.3687
+  },
+  "PRE": {
+   "rho": 0.3593,
+   "booker_minus": 0.0094,
+   "ci90": [
+    -0.0088,
+    0.0259
+   ]
+  },
+  "DARKO": {
+   "rho": 0.3579,
+   "booker_minus": 0.0108,
+   "ci90": [
+    -0.011,
+    0.0348
+   ]
+  },
+  "LEBRON": {
+   "rho": 0.3478,
+   "booker_minus": 0.0209,
+   "ci90": [
+    0.0,
+    0.0437
+   ]
+  }
+ },
+ "def": {
+  "BOOKER": {
+   "rho": 0.3715
+  },
+  "PRE": {
+   "rho": 0.3426,
+   "booker_minus": 0.0289,
+   "ci90": [
+    0.0047,
+    0.0517
+   ]
+  },
+  "DARKO": {
+   "rho": 0.3076,
+   "booker_minus": 0.0639,
+   "ci90": [
+    0.0348,
+    0.0926
+   ]
+  },
+  "LEBRON": {
+   "rho": 0.2969,
+   "booker_minus": 0.0745,
+   "ci90": [
+    0.0456,
+    0.1026
+   ]
+  }
+ }
+}

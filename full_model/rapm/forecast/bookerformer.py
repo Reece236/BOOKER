@@ -142,6 +142,13 @@ TAU_OFF_MIN = float(os.environ.get("BF_TAU_OFF_MIN", 0.45))
 LEV_KAPPA = float(os.environ.get("BF_LEV_KAPPA", 0.0))
 # Training window in seasons (rating THROUGH s trains on s-W+1..s). 3 = production.
 TRAIN_WINDOW = int(os.environ.get("BF_WINDOW", 3))
+# O/D split of the box prior: "gap" (fitted O-minus-D gap, forecast/od_prior.py) or "share"
+# (legacy multiplicative split). OD_GAP_SCALE multiplies the fitted gap (RAPM-scale -> prior).
+# Gate (od_gate.py, 2026-12-15; cache/od_gate_results.json): gap x2 vs share, 1,749 player-seasons
+# 2017->2026: next-season O-RAPM rho +.060 [+.043, +.079], D-RAPM +.065 [+.045, +.087] (90%),
+# total unchanged (-.000 [-.002, +.002]), team wins RMSE 8.274 -> 8.260; corr(O, D) +.46 -> +.02.
+OD_PRIOR = os.environ.get("BF_OD_PRIOR", "gap")
+OD_GAP_SCALE = float(os.environ.get("BF_OD_GAP_SCALE", 2.0))
 
 
 def _device() -> torch.device:
@@ -246,13 +253,24 @@ def prepare_data(data, train_seasons, target_season) -> FormerData:
             if int(pid) in pid_to_idx:
                 names[int(pid)] = nm
 
-    # box-score priors: decayed BPM total, split into O/D via box shares
+    # box-score priors: decayed BPM total T, split into O/D.
     prior_total, _ = pi._decayed_priors(data, train_seasons, target_season)
-    shares = ei.box_off_def_shares(data, target_season, pids)
-    prior_off = np.array([prior_total.get(p, PRIOR_BASE) * shares.get(p, 0.5)
-                          for p in pids], dtype=np.float32)
-    prior_def = np.array([prior_total.get(p, PRIOR_BASE) * (1.0 - shares.get(p, 0.5))
-                          for p in pids], dtype=np.float32)
+    if OD_PRIOR == "gap":
+        # 2026-12 fix (forecast/od_prior.py): O = (T + G)/2, D = (T - G)/2, with the O-minus-D
+        # gap G predicted from box rates by a ridge trained on prior-free O/D RAPM. The total
+        # is unchanged; only the split moves. The old multiplicative split below gave both
+        # halves T's sign, so O and D priors (and posteriors) were positively correlated.
+        from . import od_prior
+        gap = od_prior.gap_prior(data, target_season, pids)
+        tot = np.array([prior_total.get(p, PRIOR_BASE) for p in pids], dtype=np.float32)
+        g = np.array([OD_GAP_SCALE * gap.get(int(p), 0.0) for p in pids], dtype=np.float32)
+        prior_off, prior_def = 0.5 * (tot + g), 0.5 * (tot - g)
+    else:   # "share" (legacy): T * s and T * (1 - s), s in [0.22, 0.78]
+        shares = ei.box_off_def_shares(data, target_season, pids)
+        prior_off = np.array([prior_total.get(p, PRIOR_BASE) * shares.get(p, 0.5)
+                              for p in pids], dtype=np.float32)
+        prior_def = np.array([prior_total.get(p, PRIOR_BASE) * (1.0 - shares.get(p, 0.5))
+                              for p in pids], dtype=np.float32)
     # blend shot-quality skill into the OFFENSIVE prior: shot-making over expected +
     # self-creation load (decayed z-composite, points/100). Lifts skilled high-usage
     # creators; the stint/RAPM likelihood still pulls the posterior toward results.
