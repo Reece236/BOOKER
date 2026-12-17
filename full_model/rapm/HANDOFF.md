@@ -472,6 +472,12 @@ Caches in `full_model/rapm/cache/`:
 ## 6. THE NULL GRAVEYARD — tested properly, failed, do not re-test as-was
 
 Player/skill:
+- (2026-12-15) **Shot-outcome defense as an added predictor** (`shot_defense_test.py`, plan
+  `docs/preregistrations/2026-12-15-shot-defense-increment.md`): shot_defense `def_rapm` with post-fix
+  BOOKER defense, walk-forward, next-season D-RAPM -.002 [-.008, +.004], raw on-court -.002 [-.008,
+  +.004] (90%, n 1,342, 2019-25); dR2 .002. Null. The Nov 5 tracking-era M0 side result (within-season,
+  vs pre-fix defense) does not replicate across seasons. (Also: the 2025-26 tracking test's geometry
+  model failed; no 2026-27 tracking is published -- neilball.org's archive is 2025-26 only.)
 - (2026-12-15) **Draft slot in BOOKER-PROJ** (`draft_proj_test.py`, plan
   `docs/preregistrations/2026-12-15-draft-slot-in-proj.md`; flag `BOOKER_PROJ_DRAFT`, default off):
   young x log(pick) / years-in-league, players under 25 +.0001 [-.004, +.004] (90%, n 534): no ship.
