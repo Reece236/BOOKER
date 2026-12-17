@@ -41,6 +41,24 @@ CACHE = pi.CACHE
 DELTA_W = 0.78
 SD_POW = 0.5
 N_SIMS = 4000
+# Playoff rotation (top-7) gap for the LIVE odds: from the in-season filter's current ratings and
+# expected shares, one player's share capped at TOP7_CAP (2026-12-17; plan
+# docs/preregistrations/2026-12-17-playoff-rotation-inputs.md). The preseason engine's version
+# (prior ratings x preseason projected shares, uncapped) stays the fallback before the filter has
+# rows. On 135 series 2018-2026 the variants are not distinguishable (log loss .5948 prior vs .5963
+# live+cap, diff +.0015 [-.018, +.022]); live inputs ship on principle: a December forecast should
+# not price a player at last season's rating and October's minutes.
+TOP7_LIVE = True
+TOP7_CAP = 0.80
+
+
+def playoff_gap(season, cutoff):
+    """{team: top-7 net minus full net} used for playoff strength as of `cutoff`."""
+    if TOP7_LIVE:
+        g = ps.top7_adjust_live(season, cutoff, cap=TOP7_CAP)
+        if len(g) >= 30:
+            return g
+    return ps.top7_adjust(season)
 BINOM_VAR = 82 * 0.235        # mean per-season win variance from game coin flips alone
 
 
@@ -132,6 +150,10 @@ def simulate_from(season, cutoff, delta_w=DELTA_W, sd_pow=SD_POW, n_sims=N_SIMS,
             scale = min(1.0, _current_share(season, pids, cutoff) / pres) if pres > 0 else 0.0
             net[idx[t]] += dfull * scale                   # rest of the regular season (and carried into net_s)
             po_delta[t] = dpo - dfull * scale              # playoffs: the full absence
+            if TOP7_LIVE:
+                # the live rotation gap already drops the part of his minutes the filter no longer
+                # expects, so only the remaining part of the rotation-gap change is added here
+                po_delta[t] = dfull * (1.0 - scale) + (dpo - dfull) * scale
     for t, v in (bump or {}).items():
         if t in idx:
             net[idx[t]] += v
@@ -150,7 +172,7 @@ def simulate_from(season, cutoff, delta_w=DELTA_W, sd_pow=SD_POW, n_sims=N_SIMS,
             wins[hw[:, j], h[j]] += 1
             wins[~hw[:, j], a[j]] += 1
     p_top8 = ps.playoff_odds(teams, wins)          # kept for the backtest (scored on top 8)
-    top7 = ps.top7_adjust(season)
+    top7 = playoff_gap(season, cutoff)
 
     pr_ = ps.ms.load(season)
     team_of = dict(zip(pr_.name.map(pi.norm_name), pr_.team))

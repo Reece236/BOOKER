@@ -160,12 +160,46 @@ SERIES_SD = 4.2
 PLAYOFF_TOP7_W = 0.4
 
 
-def top7_adjust(season):
+TOP7_CAP = None       # max playoff share of one player in the top-7 rescale (None = uncapped)
+
+
+def _fill_five(shares, cap=None):
+    """Scale shares to sum to 5; with `cap`, no share exceeds it (the excess is re-spread over the
+    uncapped players)."""
+    w = np.asarray(shares, float)
+    if w.sum() <= 0:
+        return w
+    out = w * (5.0 / w.sum())
+    if cap is None:
+        return out
+    fixed = np.zeros(len(w), bool)
+    for _ in range(len(w)):
+        over = (out > cap + 1e-12) & ~fixed
+        if not over.any():
+            break
+        fixed |= over
+        free = ~fixed
+        rem = 5.0 - cap * fixed.sum()
+        out = np.where(fixed, cap, w * (rem / w[free].sum()) if free.any() and w[free].sum() > 0 else cap)
+    return out
+
+
+def rotation_gap(shares, ratings, cap=None, k=7):
+    """top-k net minus full-roster net (both scaled to five slots). Inputs ordered or not."""
+    w = np.asarray(shares, float); v = np.asarray(ratings, float)
+    o = np.argsort(-w)
+    full = float((v * _fill_five(w)).sum()) if w.sum() > 0 else 0.0
+    top = o[:k]
+    return float((v[top] * _fill_five(w[top], cap)).sum()) - full
+
+
+def top7_adjust(season, cap="default"):
     """{abbr: top7_net - full_net}: rotation shortening, from the PROJECTED minutes
     shares (top 7 by projected share) and prior-only ratings (row season-1). The old
     version ranked by the minutes players actually played that season."""
     if not RATINGS.exists():
         return {}
+    cap = TOP7_CAP if cap == "default" else cap
     r = pd.read_csv(RATINGS)
     r1 = pi.ratings_through(season - 1, r)
     imp = dict(zip(r1.PLAYER_ID, r1.impact_total))
@@ -173,12 +207,26 @@ def top7_adjust(season):
     ud = ms.unrated_default(season)
     adj = {}
     for ab, g in proj.groupby("team"):
-        g = g.sort_values("proj_pres", ascending=False)
-        def net(gg):
-            tm = gg.proj_pres.sum()
-            v = gg.PLAYER_ID.map(lambda p: imp.get(int(p), ud))
-            return float((v * gg.proj_pres * (5.0 / tm)).sum()) if tm > 0 else 0.0
-        adj[ab] = net(g.head(7)) - net(g)
+        v = g.PLAYER_ID.map(lambda p: imp.get(int(p), ud)).to_numpy(float)
+        adj[ab] = rotation_gap(g.proj_pres.to_numpy(float), v, cap)
+    return adj
+
+
+def top7_adjust_live(season, cutoff, cap=None):
+    """Same gap from the in-season filter (forecast/sequential.py): each team's players at its latest
+    game on or before `cutoff` (pre-game rating o + d and expected share). {} when the filter has no
+    rows yet (preseason) -> callers fall back to top7_adjust."""
+    p = CACHE / f"seq_players_{season}.parquet"
+    if not p.exists():
+        return {}
+    S = pd.read_parquet(p, columns=["date", "PLAYER_ID", "team", "o", "d", "share"])
+    S = S[S.date <= cutoff]
+    if not len(S):
+        return {}
+    adj = {}
+    for ab, g in S.groupby("team"):
+        g = g[g.date == g.date.max()]
+        adj[ab] = rotation_gap(g.share.to_numpy(float), (g.o + g.d).to_numpy(float), cap)
     return adj
 
 

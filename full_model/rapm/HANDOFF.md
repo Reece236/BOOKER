@@ -329,6 +329,22 @@ post-fix minus DARKO +.064 [+.035, +.093]; OFFENSE post minus pre +.009 [-.009, 
 +.011 [-.011, +.035] (not distinguishable). The defensive gain holds off the training arbiter; most
 of the offensive gain does not.
 
+## 0.12 Live title odds: playoff rotation gap from live inputs -- 2026-12-17
+
+Reece: "the Nuggets' high champ prob makes no sense" (13-10, net +4.0, title 9.2%, 4th). Cause: the
+bracket is played on `net_now + 0.4 x top7 gap`, and `preseason.top7_adjust` always used PRIOR ratings
+(row season-1) and PRESEASON projected shares, rescaled so the top 7 fill five slots (lead players at
+0.95-0.99 of the minutes). DEN's gap was +10.6, the league's largest: Jokic at 13.95 (prior; live
+10.9) times the minutes he was not projected for (0.58 projected share; live 0.70).
+Shipped (`live_odds.playoff_gap`, `TOP7_LIVE`, `TOP7_CAP = 0.80`; plan
+`docs/preregistrations/2026-12-17-playoff-rotation-inputs.md`): the live odds and the site bracket take
+the gap from the in-season filter's current ratings and expected shares, one player capped at 0.80.
+The preseason engine is unchanged. 135 series 2018-26: live+cap .5963 vs current .5948, +.0015
+[-.018, +.022] (90%): not distinguishable; switched on principle per the frozen rule. DEN 9.2% -> 4.2%,
+OKC 6.1 -> 2.7, SAS 9.8 -> 16.6, HOU 10.0 -> 14.0 at the 12-14 cutoff.
+OPEN: the rotation gap itself shows no gain on these series (none .5943 vs current .5948); the
+".601 -> .553" in section 3 item 4 was the old realized-minutes version. PLAYOFF_TOP7_W needs its own test.
+
 ## 1. Environment & operational gotchas (read first, saves hours)
 
 - **Python**: `OMP_NUM_THREADS=3 /Users/reececalvin/BOOKER/BOOKER/.venv_rapm/bin/python`,

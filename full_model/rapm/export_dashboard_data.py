@@ -199,6 +199,11 @@ def load_pred_bracket():
     live_p = CACHE / f"live_odds_{season}.csv"
     if live_p.exists():
         L = pd.read_csv(live_p)
+        try:                                      # same rotation gap the live title odds use
+            from forecast import live_odds as _lo
+            adj = _lo.playoff_gap(season, str(L.date.max()))
+        except Exception as exc:
+            print(f"  live playoff gap skipped: {exc}")
         wins.update(dict(zip(L.team, L.proj_wins)))
         base_net.update(dict(zip(L.team, L.net_now)))
         p_champ.update(dict(zip(L.team, L.p_champ)))
