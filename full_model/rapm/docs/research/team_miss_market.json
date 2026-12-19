@@ -1,0 +1,308 @@
+{
+ "n": 270,
+ "rmse_booker": 8.88,
+ "rmse_market": 8.72,
+ "market_minus_booker_ci90": [
+  -0.6,
+  0.26
+ ],
+ "r_booker_market": 0.905,
+ "by_season": {
+  "2018": [
+   8.11,
+   7.35
+  ],
+  "2019": [
+   6.94,
+   8.13
+  ],
+  "2020": [
+   9.36,
+   9.06
+  ],
+  "2021": [
+   9.38,
+   8.68
+  ],
+  "2022": [
+   9.33,
+   8.99
+  ],
+  "2023": [
+   5.76,
+   7.52
+  ],
+  "2024": [
+   9.71,
+   7.85
+  ],
+  "2025": [
+   10.22,
+   10.82
+  ],
+  "2026": [
+   10.07,
+   9.51
+  ]
+ },
+ "blend_2021_26": {
+  "rmse_blend": 8.83,
+  "rmse_booker": 9.2,
+  "rmse_market": 8.96,
+  "weights_last_fold": [
+   0.4,
+   0.56
+  ]
+ },
+ "pooled_weights_booker_market": [
+  0.38,
+  0.59
+ ],
+ "features_wins_per_sd": {
+  "soph_top10": {
+   "market_minus_booker": [
+    0.31,
+    -0.21,
+    0.81
+   ],
+   "booker_miss": [
+    1.43,
+    0.64,
+    2.33
+   ],
+   "market_miss": [
+    1.12,
+    0.33,
+    1.93
+   ]
+  },
+  "def_tilt": {
+   "market_minus_booker": [
+    -0.01,
+    -0.52,
+    0.48
+   ],
+   "booker_miss": [
+    0.84,
+    -0.09,
+    1.65
+   ],
+   "market_miss": [
+    0.85,
+    -0.07,
+    1.68
+   ]
+  },
+  "continuity": {
+   "market_minus_booker": [
+    0.32,
+    -0.14,
+    0.8
+   ],
+   "booker_miss": [
+    0.87,
+    -0.18,
+    1.86
+   ],
+   "market_miss": [
+    0.55,
+    -0.58,
+    1.7
+   ]
+  },
+  "age": {
+   "market_minus_booker": [
+    0.59,
+    0.02,
+    1.16
+   ],
+   "booker_miss": [
+    -1.35,
+    -2.42,
+    -0.24
+   ],
+   "market_miss": [
+    -1.94,
+    -2.98,
+    -0.8
+   ]
+  },
+  "prev_perf": {
+   "market_minus_booker": [
+    0.95,
+    0.55,
+    1.36
+   ],
+   "booker_miss": [
+    0.88,
+    -0.17,
+    1.88
+   ],
+   "market_miss": [
+    -0.07,
+    -1.12,
+    0.89
+   ]
+  },
+  "new_coach": {
+   "market_minus_booker": [
+    -0.3,
+    -0.64,
+    0.03
+   ],
+   "booker_miss": [
+    0.22,
+    -0.74,
+    1.17
+   ],
+   "market_miss": [
+    0.51,
+    -0.38,
+    1.39
+   ]
+  },
+  "lottery_rook": {
+   "market_minus_booker": [
+    -0.54,
+    -1.12,
+    0.05
+   ],
+   "booker_miss": [
+    -0.91,
+    -2.1,
+    0.26
+   ],
+   "market_miss": [
+    -0.37,
+    -1.51,
+    0.83
+   ]
+  },
+  "dev": {
+   "market_minus_booker": [
+    0.36,
+    0.01,
+    0.69
+   ],
+   "booker_miss": [
+    0.82,
+    -0.41,
+    1.95
+   ],
+   "market_miss": [
+    0.46,
+    -0.72,
+    1.56
+   ]
+  },
+  "top1_share": {
+   "market_minus_booker": [
+    0.39,
+    -0.07,
+    0.86
+   ],
+   "booker_miss": [
+    -0.61,
+    -1.56,
+    0.2
+   ],
+   "market_miss": [
+    -1.0,
+    -1.91,
+    -0.22
+   ]
+  },
+  "off_stay": {
+   "market_minus_booker": [
+    0.39,
+    -0.35,
+    1.19
+   ],
+   "booker_miss": [
+    -1.71,
+    -2.94,
+    -0.34
+   ],
+   "market_miss": [
+    -2.1,
+    -3.4,
+    -0.82
+   ]
+  },
+  "def_stay": {
+   "market_minus_booker": [
+    0.29,
+    -0.3,
+    0.81
+   ],
+   "booker_miss": [
+    0.54,
+    -0.35,
+    1.42
+   ],
+   "market_miss": [
+    0.26,
+    -0.62,
+    1.05
+   ]
+  },
+  "prev_net": {
+   "market_minus_booker": [
+    1.43,
+    0.66,
+    2.16
+   ],
+   "booker_miss": [
+    -0.06,
+    -1.46,
+    1.11
+   ],
+   "market_miss": [
+    -1.49,
+    -2.96,
+    -0.23
+   ]
+  },
+  "rating_sd": {
+   "market_minus_booker": [
+    0.02,
+    -0.52,
+    0.52
+   ],
+   "booker_miss": [
+    -0.95,
+    -1.78,
+    -0.06
+   ],
+   "market_miss": [
+    -0.98,
+    -1.84,
+    -0.06
+   ]
+  }
+ },
+ "coach": {
+  "n_same": 192,
+  "n_new": 48,
+  "persistence_slope_same_coach": [
+   0.125,
+   -0.037,
+   0.283
+  ],
+  "persistence_slope_new_coach": [
+   -0.028,
+   -0.247,
+   0.203
+  ],
+  "new_coach_net_miss": [
+   0.11,
+   -0.34,
+   0.49
+  ],
+  "new_coach_perf": [
+   -0.04,
+   -0.4,
+   0.29
+  ]
+ }
+}

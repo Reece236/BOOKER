@@ -21,6 +21,8 @@ Outputs cache/preseason_{season}.csv and a combined cache/preseason_all.csv:
 """
 from pathlib import Path
 
+import os
+
 import numpy as np
 import pandas as pd
 from scipy.stats import norm
@@ -72,7 +74,43 @@ def _booker_aged_nets(data, season):
             yrs = (season - int(cf)) if cf == cf else 1
             v = v + pi.AGE_QUAD * ((a1 - pi.AGE_PEAK) ** 2 - (a1 - yrs - pi.AGE_PEAK) ** 2)
         imp[int(pid)] = float(v)
-    return ms.team_nets(imp, season)
+    return ms.team_nets(_bump(imp, data, season), season)
+
+
+# Second-year top-10 picks develop more than the age curve gives them (plan
+# docs/preregistrations/2026-12-19-sophomore-top10-preseason.md): rating points added to each such
+# player in both arms. Same constant as the in-season filter's SOPH_TOP10_BUMP.
+SOPH_TOP10_BUMP = float(os.environ.get("PRESEASON_SOPH_BUMP", 0.0))
+_SOPH = {}
+
+
+def soph_top10(data, season):
+    """Player ids in their second NBA season in `season` who were drafted in the top 10
+    (draft year = season - 2); name join as sequential._draft_picks."""
+    if season in _SOPH:
+        return _SOPH[season]
+    p = CACHE / "draft_history.csv"
+    out = set()
+    if p.exists():
+        dh = pd.read_csv(p)
+        dh = dh[(dh.draft_year == season - 2) & (dh.pick <= 10)]
+        want = {pi.norm_name(n) for n in dh.player}
+        for ss in sorted(data.PLAYERS):
+            if ss > season:
+                continue
+            for pid, nm in zip(data.PLAYERS[ss].PLAYER_ID, data.PLAYERS[ss].NAME):
+                if pi.norm_name(nm) in want:
+                    out.add(int(pid))
+    _SOPH[season] = out
+    return out
+
+
+def _bump(imp, data, season):
+    if SOPH_TOP10_BUMP:
+        for pid in soph_top10(data, season):
+            if pid in imp:
+                imp[pid] = imp[pid] + SOPH_TOP10_BUMP
+    return imp
 
 
 def team_nets(data, season):
@@ -91,7 +129,7 @@ def team_nets(data, season):
     alpha = pi.pick_alpha(data, train)
     impact, _, last_age = pi.build_impacts(data, train, season, alpha)
     pids = set(proj.PLAYER_ID.astype(int))
-    imp = {p: pi.aged_value(impact, p, last_age, season) for p in pids if p in impact}
+    imp = _bump({p: pi.aged_value(impact, p, last_age, season) for p in pids if p in impact}, data, season)
     nets = ms.team_nets(imp, season, proj=proj)
     bk = _booker_aged_nets(data, season)
     if bk:

@@ -35,3 +35,6 @@ full_model/rapm/cache/_pre_audit_backup/
 # the pipeline cache is never committed: also match a symlink named cache (a directory-only
 # pattern "cache/" does not), e.g. a worktree pointing at the main checkout's cache
 full_model/rapm/cache
+
+# raw text of outside sources fetched for research memos: kept locally, not republished
+full_model/rapm/docs/research/refs/
