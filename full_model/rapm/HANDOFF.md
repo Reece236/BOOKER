@@ -542,6 +542,15 @@ Player/skill:
   every variant. Switch `sequential.ROOKIE_PRIOR` left at None. See 0.10.
 
 Team/game:
+- (2026-12-17) **Roster-building features vs the preseason miss** (`roster_residuals.py`,
+  `docs/preregistrations/2026-12-17-roster-features-forward.md`, exploratory): 270 team-seasons 2018-26.
+  Wins miss = performance 65% / availability 25% / close-game luck 10%; slope of actual on forecast net
+  .95 (calibrated). 18 preseason-knowable features: none clears FDR q < .10 or improves walk-forward net
+  RMSE. Leading, unproven: defense-tilted rosters +0.71 net per SD [+0.30, +1.09] (8/9 seasons),
+  continuity +0.51, age -0.64, one-player concentration -0.47 (early seasons only). Null: best player,
+  bench quality, last year's 3P luck, young minutes, two alphas. The October "stars under-credited /
+  benches over-credited / hot 3s regress" findings do not hold on the current engine. Forward test
+  frozen: `docs/roster_features_2027.csv`, read after 2026-27 and pooled with 2027-28.
 - (2026-12-15) **Lineup fit in the preseason team forecast** (`team_fit_test.py`, plan
   `docs/preregistrations/2026-12-15-team-fit-preseason.md`): the stint-level own fit (beta .52) as a
   team-season CHANGE in fit (new rotation's expected fit minus the fit already absorbed in the players'
