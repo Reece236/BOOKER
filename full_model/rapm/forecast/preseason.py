@@ -21,6 +21,8 @@ Outputs cache/preseason_{season}.csv and a combined cache/preseason_all.csv:
 """
 from pathlib import Path
 
+import os
+
 import numpy as np
 import pandas as pd
 from scipy.stats import norm
@@ -72,7 +74,162 @@ def _booker_aged_nets(data, season):
             yrs = (season - int(cf)) if cf == cf else 1
             v = v + pi.AGE_QUAD * ((a1 - pi.AGE_PEAK) ** 2 - (a1 - yrs - pi.AGE_PEAK) ** 2)
         imp[int(pid)] = float(v)
-    return ms.team_nets(imp, season)
+    return ms.team_nets(_bump(imp, data, season), season)
+
+
+# Second-year top-10 picks develop more than the age curve gives them (plan
+# docs/preregistrations/2026-12-19-sophomore-top10-preseason.md): rating points added to each such
+# player in both arms. Same constant as the in-season filter's SOPH_TOP10_BUMP.
+SOPH_TOP10_BUMP = float(os.environ.get("PRESEASON_SOPH_BUMP", 0.0))
+_SOPH = {}
+
+
+def soph_top10(data, season):
+    """Player ids in their second NBA season in `season` who were drafted in the top 10
+    (draft year = season - 2); name join as sequential._draft_picks."""
+    if season in _SOPH:
+        return _SOPH[season]
+    p = CACHE / "draft_history.csv"
+    out = set()
+    if p.exists():
+        dh = pd.read_csv(p)
+        dh = dh[(dh.draft_year == season - 2) & (dh.pick <= 10)]
+        want = {pi.norm_name(n) for n in dh.player}
+        for ss in sorted(data.PLAYERS):
+            if ss > season:
+                continue
+            for pid, nm in zip(data.PLAYERS[ss].PLAYER_ID, data.PLAYERS[ss].NAME):
+                if pi.norm_name(nm) in want:
+                    out.add(int(pid))
+    _SOPH[season] = out
+    return out
+
+
+# A team-changer's offense travels worse than a stayer's (plan
+# docs/preregistrations/2026-12-19-mover-offense-preseason.md): movers get (lambda - 1) x offense.
+MOVER_OFF = os.environ.get("PRESEASON_MOVER_OFF", "0") == "1"
+_MOV = {}
+
+
+def mover_lambda(data, season):
+    """Walk-forward ratio of the movers' to the stayers' slope of next-season O-RAPM on offensive
+    rating, from pairs whose outcome season is before `season` (>= 1000 min both seasons). 1.0 until
+    three outcome seasons exist; clipped to [0.4, 1.0]."""
+    key = ("lam", season)
+    if key in _MOV:
+        return _MOV[key]
+    lam = 1.0
+    odp = CACHE / "od_rapm.csv"
+    if RATINGS.exists() and odp.exists():
+        r = pd.read_csv(RATINGS); od = pd.read_csv(odp)
+        rows = []
+        for t in sorted(set(r.season)):
+            if t + 1 >= season or t not in data.PLAYERS or t + 1 not in data.PLAYERS:
+                continue
+            m0 = dict(zip(data.PLAYERS[t].PLAYER_ID, data.PLAYERS[t].MINUTES)); m1 = dict(zip(data.PLAYERS[t + 1].PLAYER_ID, data.PLAYERS[t + 1].MINUTES))
+            t0 = dict(zip(data.PLAYERS[t].PLAYER_ID, data.PLAYERS[t].TEAM_ID)); t1 = dict(zip(data.PLAYERS[t + 1].PLAYER_ID, data.PLAYERS[t + 1].TEAM_ID))
+            o1 = od[od.season == t + 1].set_index("PLAYER_ID").o_rapm.to_dict()
+            g = r[r.season == t]
+            for p, o in zip(g.PLAYER_ID, g.impact_off):
+                if m0.get(p, 0) >= 1000 and m1.get(p, 0) >= 1000 and p in o1:
+                    rows.append((t, o, o1[p], int(t0.get(p) != t1.get(p))))
+        d = pd.DataFrame(rows, columns=["t", "off", "y", "moved"])
+        if d.t.nunique() >= 3 and (d.moved == 1).sum() >= 60:
+            sm = np.polyfit(d.off[d.moved == 1], d.y[d.moved == 1], 1)[0]
+            ss = np.polyfit(d.off[d.moved == 0], d.y[d.moved == 0], 1)[0]
+            lam = float(np.clip(sm / ss, 0.4, 1.0)) if ss > 0 else 1.0
+    _MOV[key] = lam
+    return lam
+
+
+def mover_shift(data, season):
+    """{pid: (lambda - 1) x impact_off} for players whose projected team differs from last season's."""
+    key = ("shift", season)
+    if key in _MOV:
+        return _MOV[key]
+    out = {}
+    lam = mover_lambda(data, season)
+    if lam < 1.0 and (season - 1) in data.PLAYERS and RATINGS.exists():
+        g = pi.ratings_through(season - 1, pd.read_csv(RATINGS))
+        off = dict(zip(g.PLAYER_ID.astype(int), g.impact_off))
+        ab = dict(zip(data.TEAMS[season - 1].TEAM_ID, data.TEAMS[season - 1].ABBR))
+        pp = data.PLAYERS[season - 1].sort_values("MINUTES")
+        prev = {int(p): ab.get(t) for p, t in zip(pp.PLAYER_ID, pp.TEAM_ID)}
+        proj = ms.load(season)
+        for p, t in zip(proj.PLAYER_ID.astype(int), proj.team):
+            if p in off and p in prev and prev[p] != t:
+                out[p] = (lam - 1.0) * off[p]
+    _MOV[key] = out
+    return out
+
+
+# Empirical age correction on top of the quadratic curve (plan
+# docs/preregistrations/2026-12-19-age-curve-preseason.md).
+AGE_FIX = os.environ.get("PRESEASON_AGE_FIX", "0") == "1"
+AGE_EDGES = [21, 23, 26, 29, 32]          # buckets: <=21, 22-23, 24-26, 27-29, 30-32, 33+
+
+
+def _age_panel():
+    """One row per (player, season s): prior rating aged with the quadratic curve, age in s."""
+    if "panel" in _MOV:
+        return _MOV["panel"]
+    r = pd.read_csv(RATINGS)
+    rows = []
+    for s in range(int(r.season.min()) + 1, int(r.season.max()) + 2):
+        g = pi.ratings_through(s - 1, r)
+        a = unc.attach_attrs(g[["player", "season"]].assign(minutes=g.minutes))
+        age = a.age.values + (s - g.season.values)
+        aged = g.impact_total.values + pi.AGE_QUAD * ((age - pi.AGE_PEAK) ** 2 - (age - 1 - pi.AGE_PEAK) ** 2)
+        rows.append(pd.DataFrame({"PLAYER_ID": g.PLAYER_ID.values, "season": s, "age": age, "aged": aged}))
+    P = pd.concat(rows).dropna(subset=["age"])
+    P["bucket"] = np.searchsorted(AGE_EDGES, P.age.round().astype(int), side="left")
+    _MOV["panel"] = P
+    return P
+
+
+def age_deltas(season):
+    """Walk-forward {bucket: rating-point correction} from outcome seasons before `season`."""
+    key = ("age", season)
+    if key in _MOV:
+        return _MOV[key]
+    out = {}
+    prp = CACHE / "pure_rapm.csv"
+    if RATINGS.exists() and prp.exists():
+        pr = pd.read_csv(prp)
+        d = _age_panel().merge(pr[pr.minutes >= 500][["PLAYER_ID", "season", "pure_rapm"]], on=["PLAYER_ID", "season"])
+        d = d[d.season < season]
+        if d.season.nunique() >= 3:
+            b, a0 = np.polyfit(d.aged, d.pure_rapm, 1)
+            res = d.pure_rapm - (a0 + b * d.aged)
+            for k, g in res.groupby(d.bucket):
+                out[int(k)] = float(g.mean() / b * len(g) / (len(g) + 100.0))
+    _MOV[key] = out
+    return out
+
+
+def age_shift(season):
+    key = ("ageshift", season)
+    if key not in _MOV:
+        dl = age_deltas(season)
+        P = _age_panel(); P = P[P.season == season]
+        _MOV[key] = {int(p): dl.get(int(k), 0.0) for p, k in zip(P.PLAYER_ID, P.bucket)} if dl else {}
+    return _MOV[key]
+
+
+def _bump(imp, data, season):
+    if SOPH_TOP10_BUMP:
+        for pid in soph_top10(data, season):
+            if pid in imp:
+                imp[pid] = imp[pid] + SOPH_TOP10_BUMP
+    if AGE_FIX:
+        for pid, dv in age_shift(season).items():
+            if pid in imp:
+                imp[pid] = imp[pid] + dv
+    if MOVER_OFF:
+        for pid, dv in mover_shift(data, season).items():
+            if pid in imp:
+                imp[pid] = imp[pid] + dv
+    return imp
 
 
 def team_nets(data, season):
@@ -91,7 +248,7 @@ def team_nets(data, season):
     alpha = pi.pick_alpha(data, train)
     impact, _, last_age = pi.build_impacts(data, train, season, alpha)
     pids = set(proj.PLAYER_ID.astype(int))
-    imp = {p: pi.aged_value(impact, p, last_age, season) for p in pids if p in impact}
+    imp = _bump({p: pi.aged_value(impact, p, last_age, season) for p in pids if p in impact}, data, season)
     nets = ms.team_nets(imp, season, proj=proj)
     bk = _booker_aged_nets(data, season)
     if bk:

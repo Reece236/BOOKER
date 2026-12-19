@@ -1,0 +1,53 @@
+{
+ "games": 373,
+ "through": "2026-12-14",
+ "sd_miss": 4.29,
+ "prev_res_d": {
+  "predicted_sign": "+",
+  "coef_per_sd": -0.91,
+  "ci90": [
+   -2.62,
+   0.83
+  ]
+ },
+ "dres_coach": {
+  "predicted_sign": "+",
+  "coef_per_sd": -1.02,
+  "ci90": [
+   -2.62,
+   0.58
+  ]
+ },
+ "soph_top10_share": {
+  "predicted_sign": "+",
+  "coef_per_sd": -0.28,
+  "ci90": [
+   -1.66,
+   0.94
+  ]
+ },
+ "def_tilt": {
+  "predicted_sign": "+",
+  "coef_per_sd": 0.03,
+  "ci90": [
+   -1.92,
+   1.35
+  ]
+ },
+ "age": {
+  "predicted_sign": "-",
+  "coef_per_sd": -0.58,
+  "ci90": [
+   -2.14,
+   0.67
+  ]
+ },
+ "continuity": {
+  "predicted_sign": "+",
+  "coef_per_sd": 0.7,
+  "ci90": [
+   -0.31,
+   1.81
+  ]
+ }
+}
