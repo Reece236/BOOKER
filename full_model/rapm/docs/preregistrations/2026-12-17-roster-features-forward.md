@@ -46,3 +46,13 @@ projected shares. No 2026-27 outcome was read to build it.
   defense tilt can clear zero. The planned read is 2026-27 and 2027-28 pooled (60 team-seasons); a
   feature enters the preseason engine only after a pooled interval excludes zero AND a walk-forward
   RMSE gain on all seasons has an interval below zero.
+
+### 2026-12-19 addendum (frozen before any 2026-27 outcome is scored against it)
+Two more frozen features for the same forward read: `docs/roster_features_2027_soph.csv` (projected
+share of second-year top-10 picks; predicted sign +) and `docs/team_def_residual_2027.csv` (each team's
+2025-26 defensive residual: actual team defense minus its players' prior defensive ratings at the
+minutes they played, and whether the 2026-27 opening coach is the same; predicted sign + for the
+residual, and for residual x same coach). Seen-season basis: `docs/research/2026-12-19-team-miss-results.md`.
+An interim look at 2026-27 to date (about 27 games a team) is allowed for these two and is reported as
+weak evidence only; the planned read is the full season pooled with 2027-28. Disclosure: the 2026-27
+standings had been seen in the live odds before this was written, but never set against these features.

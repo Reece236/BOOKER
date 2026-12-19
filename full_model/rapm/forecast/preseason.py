@@ -163,11 +163,68 @@ def mover_shift(data, season):
     return out
 
 
+# Empirical age correction on top of the quadratic curve (plan
+# docs/preregistrations/2026-12-19-age-curve-preseason.md).
+AGE_FIX = os.environ.get("PRESEASON_AGE_FIX", "0") == "1"
+AGE_EDGES = [21, 23, 26, 29, 32]          # buckets: <=21, 22-23, 24-26, 27-29, 30-32, 33+
+
+
+def _age_panel():
+    """One row per (player, season s): prior rating aged with the quadratic curve, age in s."""
+    if "panel" in _MOV:
+        return _MOV["panel"]
+    r = pd.read_csv(RATINGS)
+    rows = []
+    for s in range(int(r.season.min()) + 1, int(r.season.max()) + 2):
+        g = pi.ratings_through(s - 1, r)
+        a = unc.attach_attrs(g[["player", "season"]].assign(minutes=g.minutes))
+        age = a.age.values + (s - g.season.values)
+        aged = g.impact_total.values + pi.AGE_QUAD * ((age - pi.AGE_PEAK) ** 2 - (age - 1 - pi.AGE_PEAK) ** 2)
+        rows.append(pd.DataFrame({"PLAYER_ID": g.PLAYER_ID.values, "season": s, "age": age, "aged": aged}))
+    P = pd.concat(rows).dropna(subset=["age"])
+    P["bucket"] = np.searchsorted(AGE_EDGES, P.age.round().astype(int), side="left")
+    _MOV["panel"] = P
+    return P
+
+
+def age_deltas(season):
+    """Walk-forward {bucket: rating-point correction} from outcome seasons before `season`."""
+    key = ("age", season)
+    if key in _MOV:
+        return _MOV[key]
+    out = {}
+    prp = CACHE / "pure_rapm.csv"
+    if RATINGS.exists() and prp.exists():
+        pr = pd.read_csv(prp)
+        d = _age_panel().merge(pr[pr.minutes >= 500][["PLAYER_ID", "season", "pure_rapm"]], on=["PLAYER_ID", "season"])
+        d = d[d.season < season]
+        if d.season.nunique() >= 3:
+            b, a0 = np.polyfit(d.aged, d.pure_rapm, 1)
+            res = d.pure_rapm - (a0 + b * d.aged)
+            for k, g in res.groupby(d.bucket):
+                out[int(k)] = float(g.mean() / b * len(g) / (len(g) + 100.0))
+    _MOV[key] = out
+    return out
+
+
+def age_shift(season):
+    key = ("ageshift", season)
+    if key not in _MOV:
+        dl = age_deltas(season)
+        P = _age_panel(); P = P[P.season == season]
+        _MOV[key] = {int(p): dl.get(int(k), 0.0) for p, k in zip(P.PLAYER_ID, P.bucket)} if dl else {}
+    return _MOV[key]
+
+
 def _bump(imp, data, season):
     if SOPH_TOP10_BUMP:
         for pid in soph_top10(data, season):
             if pid in imp:
                 imp[pid] = imp[pid] + SOPH_TOP10_BUMP
+    if AGE_FIX:
+        for pid, dv in age_shift(season).items():
+            if pid in imp:
+                imp[pid] = imp[pid] + dv
     if MOVER_OFF:
         for pid, dv in mover_shift(data, season).items():
             if pid in imp:
