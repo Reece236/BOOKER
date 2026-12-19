@@ -78,6 +78,42 @@ def _draft_feats(X):
     return X
 
 
+# Team-changers and young top-10 picks (plan docs/preregistrations/2026-12-19-proj-mover-top10.md).
+MOVER = os.environ.get("BOOKER_PROJ_MOVER", "0") == "1"
+TOP10 = os.environ.get("BOOKER_PROJ_TOP10", "0") == "1"
+
+
+def _mover_top10(X):
+    """moved: preseason team for season+1 (minutes_share roster) differs from the team in `season`.
+    top10_young: drafted top 10 and `season` is one of his first three seasons."""
+    from . import minutes_share as ms_
+    from . import player_impacts as pi_
+    moved = pd.Series(0.0, index=X.index)
+    for s_ in sorted(X.season.unique()):
+        pf = CACHE / f"players_{int(s_)}.csv"; tf = CACHE / f"teams_{int(s_)}.csv"
+        try:
+            nxt = ms_.load(int(s_) + 1)
+        except Exception:
+            nxt = None
+        if nxt is None or not len(nxt) or not pf.exists() or not tf.exists():
+            continue
+        ab = dict(zip(pd.read_csv(tf).TEAM_ID, pd.read_csv(tf).ABBR))
+        pl = pd.read_csv(pf).sort_values("MINUTES")
+        last = {int(p): ab.get(t) for p, t in zip(pl.PLAYER_ID, pl.TEAM_ID)}
+        now = dict(zip(nxt.PLAYER_ID.astype(int), nxt.team))
+        m = X.season == s_
+        moved[m] = [float(int(p) in now and last.get(int(p)) is not None and now[int(p)] != last[int(p)])
+                    for p in X.PLAYER_ID[m]]
+    X["moved"] = moved
+    dh = pd.read_csv(CACHE / "draft_history.csv")
+    dh["nm"] = dh.player.map(pi_.norm_name)
+    dh = dh.sort_values("draft_year").drop_duplicates("nm")
+    nm = X.player.map(pi_.norm_name)
+    yrs = X.season - nm.map(dict(zip(dh.nm, dh.draft_year)))
+    X["top10_young"] = ((nm.map(dict(zip(dh.nm, dh.pick))) <= 10) & (yrs >= 1) & (yrs <= 3)).astype(float)
+    return X
+
+
 def _L(f, cols):
     p = CACHE / f
     if not p.exists():
@@ -183,6 +219,9 @@ def build(out_path=None):
     feats = FEATS + (DRAFT_FEATS if (DRAFT or YOUNG) else [])
     if DRAFT or YOUNG:
         X = _draft_feats(X)
+    if MOVER or TOP10:
+        X = _mover_top10(X)
+        feats = feats + (["moved"] if MOVER else []) + (["top10_young"] if TOP10 else [])
     if YOUNG:
         for f in YOUNG_X:
             X["young_x_" + f] = X.young * X[f]
