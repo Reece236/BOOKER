@@ -355,7 +355,7 @@
     0.459
    ]
   },
-  "season 2": {
+  "forecast for 2nd season": {
    "n": 177,
    "n_two_season": 130,
    "mean_rapm": [
@@ -404,7 +404,7 @@
     0.572
    ]
   },
-  "season 3": {
+  "forecast for 3rd season": {
    "n": 201,
    "n_two_season": 151,
    "mean_rapm": [
@@ -453,7 +453,7 @@
     0.464
    ]
   },
-  "season 4": {
+  "forecast for 4th season": {
    "n": 190,
    "n_two_season": 134,
    "mean_rapm": [
@@ -502,7 +502,7 @@
     0.469
    ]
   },
-  "young, top-10 pick": {
+  "seasons 2-4, top-10 pick": {
    "n": 169,
    "n_two_season": 132,
    "mean_rapm": [
@@ -551,7 +551,7 @@
     0.505
    ]
   },
-  "young, pick 11-30": {
+  "seasons 2-4, pick 11-30": {
    "n": 258,
    "n_two_season": 191,
    "mean_rapm": [
@@ -600,7 +600,7 @@
     0.532
    ]
   },
-  "young, pick 31+ / undrafted": {
+  "seasons 2-4, pick 31+ / young undrafted": {
    "n": 171,
    "n_two_season": 115,
    "mean_rapm": [

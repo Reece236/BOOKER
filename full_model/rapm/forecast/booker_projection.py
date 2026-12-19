@@ -114,6 +114,40 @@ def _mover_top10(X):
     return X
 
 
+# v2 (plan docs/preregistrations/2026-12-19-proj-mover-top10-v2.md): offseason movers and young
+# top-10 picks as residual-calibration features.
+CAL2 = os.environ.get("BOOKER_PROJ_CAL2", "0") == "1"
+
+
+def _moved_off(X):
+    """1 if the team of the player's first roster row in season+1 (within 14 days of that season's
+    first game) differs from the team of his last roster row in `season` (seq_players parquet)."""
+    out = pd.Series(0.0, index=X.index)
+    cache = {}
+
+    def rows(s_):
+        if s_ not in cache:
+            f = CACHE / f"seq_players_{s_}.parquet"
+            if not f.exists():
+                cache[s_] = None
+            else:
+                d = pd.read_parquet(f, columns=["date", "PLAYER_ID", "team"]).sort_values("date")
+                first = d.groupby("PLAYER_ID").head(1)
+                start = pd.to_datetime(d.date.min())
+                first = first[pd.to_datetime(first.date) <= start + pd.Timedelta(days=14)]
+                last = d.groupby("PLAYER_ID").tail(1)
+                cache[s_] = (dict(zip(first.PLAYER_ID.astype(int), first.team)), dict(zip(last.PLAYER_ID.astype(int), last.team)))
+        return cache[s_]
+    for s_ in sorted(X.season.unique()):
+        a, b_ = rows(int(s_)), rows(int(s_) + 1)
+        if a is None or b_ is None:
+            continue
+        last, first = a[1], b_[0]
+        m = X.season == s_
+        out[m] = [float(int(p) in first and int(p) in last and first[int(p)] != last[int(p)]) for p in X.PLAYER_ID[m]]
+    return out
+
+
 def _L(f, cols):
     p = CACHE / f
     if not p.exists():
@@ -303,6 +337,10 @@ def build(out_path=None):
             lambda v: (v - v.mean()) / (v.std() or 1.0))
         X["z_" + f] = z.clip(-1.5, 1.5).fillna(0.0)
     X["z_lob_score"] = X.lob_score.fillna(0.0)
+    if CAL2:
+        X["z_moved_off"] = _moved_off(X)
+        X["z_top10_young"] = _mover_top10(X.copy()).top10_young.values
+        CFEATS = CFEATS + ["moved_off", "top10_young"]
 
     rows = []
     made = {}          # feature season -> (te frame, raw ridge preds, recal'd preds)

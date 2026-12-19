@@ -110,7 +110,7 @@
     142
    ]
   },
-  "season 2": {
+  "forecast for 2nd season": {
    "rapm_rating_pts": [
     -0.02,
     -0.53,
@@ -124,7 +124,7 @@
     177
    ]
   },
-  "season 3": {
+  "forecast for 3rd season": {
    "rapm_rating_pts": [
     0.25,
     -0.29,
@@ -138,7 +138,7 @@
     201
    ]
   },
-  "season 4": {
+  "forecast for 4th season": {
    "rapm_rating_pts": [
     0.45,
     -0.01,
@@ -152,7 +152,7 @@
     190
    ]
   },
-  "young, top-10 pick": {
+  "seasons 2-4, top-10 pick": {
    "rapm_rating_pts": [
     0.76,
     0.12,
@@ -166,7 +166,7 @@
     169
    ]
   },
-  "young, pick 11-30": {
+  "seasons 2-4, pick 11-30": {
    "rapm_rating_pts": [
     -0.36,
     -0.81,
@@ -180,7 +180,7 @@
     258
    ]
   },
-  "young, pick 31+ / undrafted": {
+  "seasons 2-4, pick 31+ / young undrafted": {
    "rapm_rating_pts": [
     0.65,
     0.08,

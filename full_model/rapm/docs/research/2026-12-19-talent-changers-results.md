@@ -70,3 +70,45 @@ No type of team is reliably harder to forecast. The size of a team's miss has ra
 our band width, .05 with an uncertainty built from the player types above, and .13-.15 with the share
 of minutes going to rookies or one star. Older teams miss by a little less overall but vary more on
 availability (+.19). A constant band is as good as anything we can build.
+
+## 5. Can the forecast use the two directions? Three frozen arms, a referee, nothing shipped
+All of this is on the seven seasons the patterns were found on, and the two patterns were picked from
+36 player groups read on those seasons; "validated on seen seasons, selected on them" is the most any
+of it can be.
+
+- **v1, features in the ridge** (`2026-12-19-proj-mover-top10.md`): a changed-teams flag and a
+  young-top-10 flag. Next-season pure RAPM +.0025, 90% [+.0001, +.0047], 95% [-.0003, +.0053]; real +/-
+  +.0034, 90% [+.0011, +.0058], 95% [+.0007, +.0062]; 1,342 pairs. It met its frozen 90% rule.
+- **Referee** (`2026-12-19-referee-proj-mover-top10.md`, an independent agent; verdict STANDS WITH
+  FIXES): every number reproduces; no end-of-season leak (a deliberately leaky flag scores twice as
+  much); but (1) the flag compared the preseason team with the team a player had the most minutes for,
+  so 22% of "movers" were deadline trades who did not move in the offseason (they deviate +0.29; real
+  offseason movers -0.79); (2) history flagged opening-night movers only while the live roster flags
+  everyone, a training/live mismatch; (3) with seasons as the unit the gain is not distinguishable;
+  (4) only 24% of the mover gap and 9% of the top-10 excess were removed, because 40% of the ridge's
+  target is next season's own rating. v1 is not shipped.
+- **v2, indicators in the calibration step with a clean offseason flag** (`...-v2.md`, stricter rule):
+  pure RAPM +.0014, 95% [-.0057, +.0088]; real +/- +.0039 [-.0036, +.0115]; better in 4 of 7 seasons
+  (2019 and 2020 are unchanged by construction, 2021 worse, 2022-2025 all better by .005-.013); the
+  offseason-mover gap goes from -0.92 to -0.50 rating points (46% removed), the top-10 excess from +1.10
+  to +0.76. Fails all three parts of its rule. Not shipped. The learned corrections are -0.51 for an
+  offseason mover and +0.63 for a young top-10 pick.
+- **Preseason team engine, flat mover penalty** (`2026-12-19-mover-penalty-preseason.md`): the
+  walk-forward penalty is steady at -0.5 to -0.6 rating points, and the team forecast does not improve:
+  wins RMSE +.018 [-.044, +.075].
+- Switches, all off: `BOOKER_PROJ_MOVER`, `BOOKER_PROJ_TOP10`, `BOOKER_PROJ_CAL2`, `PRESEASON_MOVER_PEN`.
+- **Forward test, frozen:** `docs/proj_2027_forward_arms.csv` holds the base, v1 and v2 forecasts for
+  2026-27 for 446 players; they are scored at the end of the season (the first third of it has been
+  seen), and the clean test is the 2027-28 forecast. Interim, from the referee: on 2026-27 to date v1
+  ranks better than base by +.0068 [-.0023, +.0159], same sign, not distinguishable.
+
+## 6. What to take from it
+- The forecast is blind in a predictable place: it treats a player who just changed teams like one who
+  stayed (he comes in about 0.9 rating points lower relative to stayers), and a young lottery pick like
+  any other young player (about a point higher). Both are visible again this season.
+- Correcting for them moves the right way every recent season but not by enough to separate from zero
+  on seen data, so the forecast is unchanged and the test is set for data it has not seen.
+- For trades and signings: a player's first season with a new team has come in about 0.9 points under
+  his forecast relative to stayers, and what surprises there are for movers mostly do not last.
+- The players whose level really changes are the young, the lottery picks, the ones already rising and
+  the high-usage ones; for shooters and players over 30 a surprise year is mostly noise.

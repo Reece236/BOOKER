@@ -1,0 +1,118 @@
+{
+ "freeze": "f29882f",
+ "base_reproduces_production": true,
+ "n": 1342,
+ "offseason_movers": 256,
+ "top10_young": 129,
+ "calibration_coefs_last_folds": [
+  "proj for 2025: 423 players (trained on 2341 pairs; lob_score=-0.18 onoff_gap=+0.42 form=-0.06 true_stl36=+0.20 age=+0.07 moved_off=-0.57 top10_young=+0.33)",
+  "proj for 2026: 435 players (trained on 2684 pairs; lob_score=-0.14 onoff_gap=+0.50 form=-0.05 true_stl36=+0.21 age=+0.05 moved_off=-0.51 top10_young=+0.47)",
+  "proj for 2027: 446 players (trained on 3034 pairs; lob_score=-0.12 onoff_gap=+0.57 form=-0.12 true_stl36=+0.18 age=-0.03 moved_off=-0.51 top10_young=+0.63)"
+ ],
+ "pure_rapm": {
+  "rho_base": 0.4574,
+  "rho_c2": 0.4588,
+  "diff": 0.0014,
+  "ci90": [
+   -0.0046,
+   0.0076
+  ],
+  "ci95": [
+   -0.0057,
+   0.0088
+  ],
+  "seasons_improved": 4,
+  "by_season": {
+   "2019": 0.0,
+   "2020": 0.0,
+   "2021": -0.0143,
+   "2022": 0.0128,
+   "2023": 0.0103,
+   "2024": 0.0134,
+   "2025": 0.0053
+  }
+ },
+ "real_pm": {
+  "rho_base": 0.4324,
+  "rho_c2": 0.4363,
+  "diff": 0.0039,
+  "ci90": [
+   -0.0023,
+   0.0103
+  ],
+  "ci95": [
+   -0.0036,
+   0.0115
+  ],
+  "seasons_improved": 4,
+  "by_season": {
+   "2019": 0.0,
+   "2020": 0.0,
+   "2021": -0.0006,
+   "2022": 0.0051,
+   "2023": 0.0077,
+   "2024": 0.0117,
+   "2025": 0.007
+  }
+ },
+ "bias_rating_pts": {
+  "base": {
+   "mover_minus_stayer": -0.917,
+   "top10_young": 1.101
+  },
+  "c2": {
+   "mover_minus_stayer": -0.5,
+   "top10_young": 0.759
+  }
+ },
+ "mover_gap_removed": 0.455,
+ "decision": "no ship",
+ "live_2027": {
+  "n": 446,
+  "max_abs_change": 0.97,
+  "largest_up": [
+   [
+    "Tre Johnson",
+    0.97
+   ],
+   [
+    "Ace Bailey",
+    0.96
+   ],
+   [
+    "Jeremiah Fears",
+    0.91
+   ],
+   [
+    "Khaman Maluach",
+    0.89
+   ],
+   [
+    "Collin Murray-Boyles",
+    0.87
+   ]
+  ],
+  "largest_down": [
+   [
+    "LaMelo Ball",
+    -0.81
+   ],
+   [
+    "Kel'el Ware",
+    -0.76
+   ],
+   [
+    "Jonathan Kuminga",
+    -0.74
+   ],
+   [
+    "Isaiah Joe",
+    -0.73
+   ],
+   [
+    "Cam Whitmore",
+    -0.73
+   ]
+  ]
+ }
+}
