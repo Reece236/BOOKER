@@ -60,3 +60,15 @@ Each is a few tenths of a rating point on a minority of minutes; none was put th
 - The misses that repeat are about PLAYERS changing: second-year lottery picks improving, 33-year-olds
   declining, and a mover's offense not travelling. A front office "beats the forecast" by owning the
   players whose ratings are about to move, not by arranging them.
+
+## 6. A team-changer's offense (frozen plan `2026-12-19-mover-offense-preseason.md`)
+Player level (description, 1,748 pairs, 478 movers): per point of offensive rating, next-season O-RAPM
+is .44 for players who stay and .30 for players who move (slope change -.137 [-.210, -.066]; -.153
+[-.225, -.074] with age, minutes and their interactions controlled). In the season it was measured the
+rating is equally good for both groups (.57 vs .52). The loss is in the top third of offense (stayers
+2.89 -> 1.56, movers 2.46 -> 0.83). Defense travels (+.06 [-.03, +.16]). The walk-forward ratio is
+stable: .78, .72, .70, .69, .71, .70 for 2021-2026.
+Engine arm (movers get (lambda - 1) x offense in both arms): wins RMSE 9.185 -> 9.200, **+.015 [-.021,
++.053]**: not distinguishable, no ship; the team-level shift is small (sd 0.26 net). `PRESEASON_MOVER_OFF`
+stays off. Use: a description for the trade tools (a high-offense player has kept about two thirds of
+his offensive rating in his first season on a new team), not a forecast input.

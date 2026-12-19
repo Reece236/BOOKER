@@ -105,11 +105,73 @@ def soph_top10(data, season):
     return out
 
 
+# A team-changer's offense travels worse than a stayer's (plan
+# docs/preregistrations/2026-12-19-mover-offense-preseason.md): movers get (lambda - 1) x offense.
+MOVER_OFF = os.environ.get("PRESEASON_MOVER_OFF", "0") == "1"
+_MOV = {}
+
+
+def mover_lambda(data, season):
+    """Walk-forward ratio of the movers' to the stayers' slope of next-season O-RAPM on offensive
+    rating, from pairs whose outcome season is before `season` (>= 1000 min both seasons). 1.0 until
+    three outcome seasons exist; clipped to [0.4, 1.0]."""
+    key = ("lam", season)
+    if key in _MOV:
+        return _MOV[key]
+    lam = 1.0
+    odp = CACHE / "od_rapm.csv"
+    if RATINGS.exists() and odp.exists():
+        r = pd.read_csv(RATINGS); od = pd.read_csv(odp)
+        rows = []
+        for t in sorted(set(r.season)):
+            if t + 1 >= season or t not in data.PLAYERS or t + 1 not in data.PLAYERS:
+                continue
+            m0 = dict(zip(data.PLAYERS[t].PLAYER_ID, data.PLAYERS[t].MINUTES)); m1 = dict(zip(data.PLAYERS[t + 1].PLAYER_ID, data.PLAYERS[t + 1].MINUTES))
+            t0 = dict(zip(data.PLAYERS[t].PLAYER_ID, data.PLAYERS[t].TEAM_ID)); t1 = dict(zip(data.PLAYERS[t + 1].PLAYER_ID, data.PLAYERS[t + 1].TEAM_ID))
+            o1 = od[od.season == t + 1].set_index("PLAYER_ID").o_rapm.to_dict()
+            g = r[r.season == t]
+            for p, o in zip(g.PLAYER_ID, g.impact_off):
+                if m0.get(p, 0) >= 1000 and m1.get(p, 0) >= 1000 and p in o1:
+                    rows.append((t, o, o1[p], int(t0.get(p) != t1.get(p))))
+        d = pd.DataFrame(rows, columns=["t", "off", "y", "moved"])
+        if d.t.nunique() >= 3 and (d.moved == 1).sum() >= 60:
+            sm = np.polyfit(d.off[d.moved == 1], d.y[d.moved == 1], 1)[0]
+            ss = np.polyfit(d.off[d.moved == 0], d.y[d.moved == 0], 1)[0]
+            lam = float(np.clip(sm / ss, 0.4, 1.0)) if ss > 0 else 1.0
+    _MOV[key] = lam
+    return lam
+
+
+def mover_shift(data, season):
+    """{pid: (lambda - 1) x impact_off} for players whose projected team differs from last season's."""
+    key = ("shift", season)
+    if key in _MOV:
+        return _MOV[key]
+    out = {}
+    lam = mover_lambda(data, season)
+    if lam < 1.0 and (season - 1) in data.PLAYERS and RATINGS.exists():
+        g = pi.ratings_through(season - 1, pd.read_csv(RATINGS))
+        off = dict(zip(g.PLAYER_ID.astype(int), g.impact_off))
+        ab = dict(zip(data.TEAMS[season - 1].TEAM_ID, data.TEAMS[season - 1].ABBR))
+        pp = data.PLAYERS[season - 1].sort_values("MINUTES")
+        prev = {int(p): ab.get(t) for p, t in zip(pp.PLAYER_ID, pp.TEAM_ID)}
+        proj = ms.load(season)
+        for p, t in zip(proj.PLAYER_ID.astype(int), proj.team):
+            if p in off and p in prev and prev[p] != t:
+                out[p] = (lam - 1.0) * off[p]
+    _MOV[key] = out
+    return out
+
+
 def _bump(imp, data, season):
     if SOPH_TOP10_BUMP:
         for pid in soph_top10(data, season):
             if pid in imp:
                 imp[pid] = imp[pid] + SOPH_TOP10_BUMP
+    if MOVER_OFF:
+        for pid, dv in mover_shift(data, season).items():
+            if pid in imp:
+                imp[pid] = imp[pid] + dv
     return imp
 
 
