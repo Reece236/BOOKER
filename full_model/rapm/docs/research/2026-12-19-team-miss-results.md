@@ -72,3 +72,49 @@ Engine arm (movers get (lambda - 1) x offense in both arms): wins RMSE 9.185 -> 
 +.053]**: not distinguishable, no ship; the team-level shift is small (sd 0.26 net). `PRESEASON_MOVER_OFF`
 stays off. Use: a description for the trade tools (a high-offense player has kept about two thirds of
 his offensive rating in his first season on a new team), not a forecast input.
+
+## 7. Outside research (`2026-12-19-why-teams-miss-projections.md`; 44 sources read, 14 not checked)
+A separate agent read what is published. Its points that bear on us: in the APBRmetrics contest
+scoreboards the Vegas line averaged 8.3 wins RMSE over seven seasons and no named public system beat it
+consistently; FiveThirtyEight's last model gave team Elo about 35% weight next to player ratings, scaled
+by continuity; four independent sources hold that defense is measured worse than offense at the player
+level and belongs partly to the team or coach; no strong published test of continuity or of close-game
+persistence was found. Its three hypotheses to test: team carry-over weighted by continuity, defense as
+a team or coach property, an age curve too flat at both ends. All three were run:
+
+## 8. The three tests the memo called decisive (`team_miss_carryover.py`, `age_curve_test.py`)
+- **Carry-over of last season's miss**: walk-forward net RMSE +.005 [-.044, +.055]; times continuity
+  -.001 [-.052, +.047]; times same coach -.002 [-.063, +.058]. With the market in the regression its
+  coefficient is .096 [.000, .187]. Null.
+- **Team defense beyond the players** (actual team defense minus its players' prior defensive ratings
+  at the minutes they played): the residual repeats the next season, r .19 [.08, .28], n 240; **.23
+  [.11, .32] when the coach stays (n 192) and .05 [-.18, +.26] when he changes (n 48)**. The offensive
+  residual does not repeat (r .03 [-.08, +.13]). So a team-and-coach defensive effect exists that
+  player ratings do not hold, while a player's own defensive rating travels with him (section 6).
+  As a forecast input: last season's defensive residual lowers walk-forward net RMSE by .077 [-.161,
+  +.007] (about 0.2 wins); times same coach -.054 [-.114, +.012]. The intervals reach zero: **not
+  distinguishable, no ship**. It is the strongest lead of the whole search (mechanism, coach signature,
+  outside support, and it agrees with the defense-tilt pattern).
+- **Empirical age correction** (frozen plan `2026-12-19-age-curve-preseason.md`): wins RMSE 9.185 ->
+  9.168, -.018 [-.058, +.022]: no ship. Latest corrections: +0.28 rating points at 22-23, -0.39 at 33+.
+- Close-game luck: r .13 [.00, .24] year to year; nothing within the same coach (.07).
+- The yardstick as an input (never to be used): adding the market's implied net lowers walk-forward
+  net RMSE by .181 [-.321, -.044]. That is the size of everything knowable that we lack, and none of
+  the features above reaches a third of it with certainty.
+
+## 9. Interim forward look, 2026-27 to date (frozen first: addendum in `2026-12-17-roster-features-forward.md`)
+373 games through 2026-12-14 (23-27 a team), miss = point margin per game minus the preseason net,
+coefficient per SD with the forecast controlled, 30 teams, 90%: last season's defensive residual -0.91
+[-2.62, +0.83] (predicted +); times same coach -1.02 [-2.62, +0.58]; second-year top-10 share -0.28
+[-1.66, +0.94] (predicted +); defense tilt +0.03 [-1.92, +1.35]; age -0.58 [-2.14, +0.67] (predicted
+-); continuity +0.70 [-0.31, +1.81] (predicted +). A quarter of one season cannot separate any of
+them; the defensive-residual lead does not get support from it. The planned read stays the full season
+pooled with 2027-28.
+
+## 10. Where this leaves the question
+- Probability that some preseason-knowable team-building feature is worth 0.5 wins of RMSE: under 5%.
+  Worth 0.2 wins: about 35%, almost all of it on the coach-linked defensive residual.
+- The forecast is level with the betting market; the market's edge, if any, is about 0.15-0.5 wins.
+- Three engine switches exist, all off: `PRESEASON_SOPH_BUMP`, `PRESEASON_MOVER_OFF`,
+  `PRESEASON_AGE_FIX`. Each moved RMSE in the expected direction or not at all, none by an amount
+  distinguishable from zero.

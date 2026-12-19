@@ -554,6 +554,14 @@ Team/game:
   travels at ~.70 of a stayer's (slope change -.15 [-.22, -.07], controls in), defense travels fully;
   second-season top-10 picks +0.42 pure-RAPM pts [+0.13, +0.71]; 33+ decline more than the curve (-0.22
   [-0.38, -0.05]). Band widths do not track the miss (rank r .03). Forward: `roster_features_2027_soph.csv`.
+  Round 3 (after an outside-research memo, `docs/research/2026-12-19-why-teams-miss-projections.md`):
+  carry-over of last season's miss x continuity / x coach: null. **Team defensive residual** (team D
+  minus players' prior D ratings at realized minutes) repeats r .19 [.08, .28]; .23 [.11, .32] same
+  coach vs .05 new coach; offense residual r .03. As an input: walk-forward net RMSE -.077 [-.161,
+  +.007], x same coach -.054 [-.114, +.012]: no ship, strongest lead; frozen for a forward read
+  (`docs/team_def_residual_2027.csv`; interim 2026-27 look wrong-signed and uninformative, -0.9 [-2.6,
+  +0.8]). Empirical age correction (`PRESEASON_AGE_FIX`): -.018 [-.058, +.022], no ship. The market's
+  implied net as an input would give -.181 [-.321, -.044]: the ceiling, never to be used.
 - (2026-12-17) **Roster-building features vs the preseason miss** (`roster_residuals.py`,
   `docs/preregistrations/2026-12-17-roster-features-forward.md`, exploratory): 270 team-seasons 2018-26.
   Wins miss = performance 65% / availability 25% / close-game luck 10%; slope of actual on forecast net
