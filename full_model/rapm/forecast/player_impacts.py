@@ -444,6 +444,68 @@ def fit_net_to_wins(data, train_seasons):
     return float(k), float(c)
 
 
+# --- predicted-net calibration ---------------------------------------------
+# The additive roster rollup is overconfident: in the 2018-25 backtest, actual
+# net moved only ~0.71 pt per predicted pt (projected great teams regress,
+# projected bad teams improve). We learn that slope walk-forward -- only from
+# seasons strictly before the target -- and shrink each team's net toward the
+# league mean. Recalibration alone cut leave-one-season-out net RMSE 3.54->3.14.
+CALIB_FILE = CACHE / "net_calibration.json"
+CALIB_MIN_PAIRS = 40           # need >= ~1.5 seasons of team pairs before fitting
+CALIB_SLOPE_BOUNDS = (0.5, 1.0)
+
+
+def fit_net_calibration(history):
+    """Pooled shrink slope from prior seasons.
+
+    `history` is an iterable of (pred_by_team, actual_by_team) dicts, one pair per
+    *prior* season. Both are centered within each season (league net is ~0 by
+    construction), then actual is regressed on predicted through the origin.
+    Returns a slope clamped to CALIB_SLOPE_BOUNDS, or 1.0 (no shrink) when there
+    is too little history.
+    """
+    xs, ys = [], []
+    for pred, act in history:
+        ids = [t for t in pred if t in act and act[t] is not None]
+        if len(ids) < 5:
+            continue
+        p = np.array([pred[t] for t in ids], float)
+        a = np.array([act[t] for t in ids], float)
+        xs.append(p - p.mean()); ys.append(a - a.mean())
+    if not xs:
+        return 1.0
+    x, y = np.concatenate(xs), np.concatenate(ys)
+    if len(x) < CALIB_MIN_PAIRS or float(x @ x) <= 0:
+        return 1.0
+    lo, hi = CALIB_SLOPE_BOUNDS
+    return float(np.clip((x @ y) / (x @ x), lo, hi))
+
+
+def calibrate_nets(nets, slope, center=None):
+    """Shrink {team: net} toward `center` (default: their mean) by `slope`."""
+    if not nets:
+        return nets
+    m = float(np.mean(list(nets.values()))) if center is None else float(center)
+    return {t: slope * (v - m) for t, v in nets.items()}
+
+
+def actual_nets_by_abbr(data, season):
+    if season not in data.TEAMS or "ACTUAL_NET" not in data.TEAMS[season]:
+        return {}
+    t = data.TEAMS[season]
+    return {ab: float(n) for ab, n in zip(t.ABBR, t.ACTUAL_NET) if pd.notna(n)}
+
+
+def load_net_calibration(season):
+    """(slope, raw_center) saved by preseason.main for `season`; (1.0, None) if absent."""
+    import json
+    try:
+        d = json.loads(CALIB_FILE.read_text()).get(str(season))
+        return float(d["slope"]), float(d["center"])
+    except Exception:
+        return 1.0, None
+
+
 def prior_train_seasons(data, target_season, n_prior=N_PRIOR, min_season=2015):
     return [s for s in range(target_season - n_prior, target_season)
             if s >= min_season and s in data.STINTS]

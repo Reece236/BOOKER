@@ -11,8 +11,12 @@ roster up to a predicted team net rating, and:
     margin + home court) to get a win-total distribution and playoff odds.
 
 Outputs cache/preseason_{season}.csv and a combined cache/preseason_all.csv:
-    season, team, pred_net, proj_wins, sim_mean, sim_sd, p10, p50, p90,
+    season, team, pred_net, raw_net, proj_wins, sim_mean, sim_sd, p10, p50, p90,
     p_playoff, actual_wins
+
+pred_net is the roster rollup (raw_net) shrunk toward the league mean by a slope
+learned walk-forward from earlier seasons' misses; the per-season slope/center
+is saved to cache/net_calibration.json for the trade sim and dashboard.
 """
 from pathlib import Path
 
@@ -114,10 +118,25 @@ def playoff_odds(teams, wins):
     return p
 
 
-def run_season(data, season):
-    nets, k, c = team_nets(data, season)
-    if nets is None or season not in data.GAMES:
+def run_season(data, season, history=None, calib_out=None):
+    """Preseason projections for `season`.
+
+    `history` maps prior season -> (raw_pred_nets, actual_nets); the shrink slope
+    is fit only on seasons < `season` (walk-forward, no leakage). This season's raw
+    nets are appended to `history` for later seasons, and the (slope, center)
+    used is recorded in `calib_out`.
+    """
+    raw, k, c = team_nets(data, season)
+    if raw is None or season not in data.GAMES:
         return None
+    if history is None:
+        history = {}
+    slope = pi.fit_net_calibration(v for s, v in history.items() if s < season)
+    center = float(np.mean(list(raw.values())))
+    nets = pi.calibrate_nets(raw, slope, center)
+    history[season] = (raw, pi.actual_nets_by_abbr(data, season))
+    if calib_out is not None:
+        calib_out[str(season)] = {"slope": round(slope, 4), "center": round(center, 4)}
     sched = data.GAMES[season]
     sched = sched[sched.get("SEASON_TYPE", "Regular Season") == "Regular Season"]
     teams, wins = simulate(nets, sched)
@@ -129,6 +148,7 @@ def run_season(data, season):
         rows.append({
             "season": season, "team": t,
             "pred_net": round(nets[t], 2),
+            "raw_net": round(raw[t], 2),
             "proj_wins": round(k * nets[t] + c, 1),
             "sim_mean": round(w.mean(), 1),
             "sim_sd": round(w.std(), 1),
@@ -144,8 +164,9 @@ def run_season(data, season):
 def main():
     data = pi.BookerData()
     frames = []
+    history, calib = {}, {}
     for s in SEASONS:
-        df = run_season(data, s)
+        df = run_season(data, s, history, calib)
         if df is None:
             print(f"season {s}: skipped (insufficient priors or no schedule)")
             continue
@@ -157,7 +178,10 @@ def main():
             print(f"season {s}: {len(df)} teams, proj-wins RMSE {rmse:.1f} vs actual")
         else:
             print(f"season {s}: {len(df)} teams (no actuals yet)")
+        print(f"           net shrink slope {calib[str(s)]['slope']:.3f}")
         frames.append(df)
+    import json
+    pi.CALIB_FILE.write_text(json.dumps(calib, indent=1))
     allp = pd.concat(frames, ignore_index=True)
     allp.to_csv(CACHE / "preseason_all.csv", index=False)
     print(f"wrote preseason_all.csv ({len(allp)} team-seasons)")

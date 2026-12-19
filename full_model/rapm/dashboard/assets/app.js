@@ -1233,6 +1233,7 @@
     const denom = Math.max(BUDGET, filled) / 5;
     let net = rost.reduce((a, r) => a + r.impactTotal * (r.minutes / denom), 0);
     net += REPL * (Math.max(0, BUDGET - filled) / denom);
+    net = calNet(net);      // same shrink-toward-mean as the preseason model
     const wins = Math.max(5, Math.min(82, D.trade.k * net + D.trade.c));
     const champ = champAfter(LL.team, net);
     const bNet = D.trade.teamNet[LL.team];
@@ -1604,6 +1605,14 @@
     mk(rb, "#trade-players-b");
   }
 
+  // Raw roster rollups are overconfident; the model shrinks them toward the
+  // league mean by a slope learned walk-forward from past misses (netCalib).
+  function calSlope() { return (D.trade && D.trade.netCalib && D.trade.netCalib.slope) || 1; }
+  function calNet(raw) {
+    const c = D.trade && D.trade.netCalib;
+    return c ? c.slope * (raw - c.center) : raw;
+  }
+
   function netContribOnTeam(p, team, minutesOverride) {
     const tm = D.trade.teamMinutes[team] || 1;
     const mn = minutesOverride != null ? minutesOverride : p.minutes;
@@ -1630,10 +1639,11 @@
 
     let newNetA = T.teamNet[ta];
     let newNetB = T.teamNet[tb];
-    outA.forEach((p) => { newNetA -= netContribOnTeam(p, ta); });
-    outB.forEach((p) => { newNetB -= netContribOnTeam(p, tb); });
-    inA.forEach((p) => { newNetA += netContribOnTeam(p, ta, p.minutes); });
-    inB.forEach((p) => { newNetB += netContribOnTeam(p, tb, p.minutes); });
+    const SL = calSlope();   // teamNet is calibrated; raw contribution deltas get the same shrink
+    outA.forEach((p) => { newNetA -= SL * netContribOnTeam(p, ta); });
+    outB.forEach((p) => { newNetB -= SL * netContribOnTeam(p, tb); });
+    inA.forEach((p) => { newNetA += SL * netContribOnTeam(p, ta, p.minutes); });
+    inB.forEach((p) => { newNetB += SL * netContribOnTeam(p, tb, p.minutes); });
 
     const dA = T.k * (newNetA - T.teamNet[ta]);
     const dB = T.k * (newNetB - T.teamNet[tb]);

@@ -121,10 +121,16 @@ def simulate_trade(data, season, team_a, pid_a, team_b, pid_b,
     name_b = pl.loc[pl.PLAYER_ID == pid_b, "NAME"].iloc[0]
 
     before = nets_from_roster(data, season, pl, enh)
-    proj_before = _proj_wins(before, k, c)
-
     pl2 = apply_trade(pl, team_a, team_b, pid_a, pid_b, data, season)
     after = nets_from_roster(data, season, pl2, enh)
+    # same walk-forward shrink as the preseason model, centered on the
+    # pre-trade league so the trade itself can't move the center
+    slope, center = pi.load_net_calibration(season)
+    if center is None:
+        center = float(np.mean(list(before.values())))
+    before = pi.calibrate_nets(before, slope, center)
+    after = pi.calibrate_nets(after, slope, center)
+    proj_before = _proj_wins(before, k, c)
     proj_after = _proj_wins(after, k, c)
 
     sched = data.GAMES[season]

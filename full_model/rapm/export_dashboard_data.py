@@ -184,7 +184,13 @@ def load_trade():
         for nm, p in pos_bk.items():
             pos_by_nm.setdefault(nm, p)
         abbr = dict(zip(data.TEAMS[season].TEAM_ID, data.TEAMS[season].ABBR))
-        team_net = {abbr[t]: round(float(v), 2) for t, v in net_tid.items() if t in abbr}
+        raw_net = {abbr[t]: float(v) for t, v in net_tid.items() if t in abbr}
+        # walk-forward shrink toward the league mean (fit in forecast.preseason)
+        calib_slope, calib_center = pi.load_net_calibration(season)
+        if calib_center is None:
+            calib_center = float(np.mean(list(raw_net.values())))
+        team_net = {t: round(v, 2) for t, v in
+                    pi.calibrate_nets(raw_net, calib_slope, calib_center).items()}
         team_wins = {t: round(k * v + c, 1) for t, v in team_net.items()}
         pl = data.PLAYERS[season]
         # observed team minutes -- kept only for the BOOKER per-minute rate, which
@@ -236,6 +242,7 @@ def load_trade():
             "k": round(k, 3), "c": round(c, 1),
             "teamBudget": int(budget),
             "replacementImpact": pi.REPLACEMENT_IMPACT,
+            "netCalib": {"slope": round(calib_slope, 4), "center": round(calib_center, 4)},
             "teamNet": team_net, "teamWins": team_wins, "teamSimWins": sim_wins,
             "teamMinutes": {k: int(v) for k, v in team_min.items()},
             "players": players,
