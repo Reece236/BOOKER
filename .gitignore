@@ -38,3 +38,4 @@ full_model/rapm/cache
 
 # raw text of outside sources fetched for research memos: kept locally, not republished
 full_model/rapm/docs/research/refs/
+full_model/rapm/docs/research/referee_scratch/
