@@ -509,6 +509,10 @@ Player/skill:
   (`PRESEASON_MOVER_PEN`, about -0.5 to -0.6 pts walk-forward): +.018 wins RMSE [-.044, +.075], no ship.
   Forward test frozen: `docs/proj_2027_forward_arms.csv` (base, v1, v2 forecasts for 2026-27) and the
   2027-28 forecast. Teams: no team type is reliably harder to forecast (band width vs |miss| rho .03).
+  Outside-research memo (`2026-12-19-who-changes-talent.md`) tests, all null or one-yardstick: a
+  walk-forward variance model cannot rank the size of the miss (rho -.05 / +.09); career minutes within
+  age; FT% and 3-point-rate risers (+0.98 on RAPM, -0.14 on BPM change); second-half form by age; lost
+  seasons (n 35).
 - (2026-12-15) **Shot-outcome defense as an added predictor** (`shot_defense_test.py`, plan
   `docs/preregistrations/2026-12-15-shot-defense-increment.md`): shot_defense `def_rapm` with post-fix
   BOOKER defense, walk-forward, next-season D-RAPM -.002 [-.008, +.004], raw on-court -.002 [-.008,

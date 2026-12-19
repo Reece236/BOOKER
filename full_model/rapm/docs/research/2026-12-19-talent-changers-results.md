@@ -112,3 +112,22 @@ of it can be.
   his forecast relative to stayers, and what surprises there are for movers mostly do not last.
 - The players whose level really changes are the young, the lottery picks, the ones already rising and
   the high-usage ones; for shooters and players over 30 a surprise year is mostly noise.
+
+## 7. Outside research and its tests (`2026-12-19-who-changes-talent.md`; 34 sources read, 11 not checked)
+What is published: no public system reports its forecast error by age or player type; no opened source
+gives an effect size for free-throw percentage predicting later shooting, a third-year leap, or college
+carry-over for players already rated; nobody publishes a retention figure for team-changers to set
+against ours; "defense travels" rests on one forum post. The memo's five tests, run on our panel
+(`talent_changers_memo_tests.py`):
+
+| memo hypothesis (its prior) | result |
+|---|---|
+| H1 lasting spread 1.5x larger at 22 and under than at 27-31 (80%) | 2.47 vs 1.90 rating points, ratio 1.30 [0.99, 1.88]: larger, short of 1.5 |
+| H2 within ages 23-28, under 3,000 career minutes has 1.3x the spread of 8,000+ (60%) | ratio 1.13 [0.78, 1.58]: not shown |
+| H3 a variance model (age, career minutes, team change, minutes, layoff, usage) ranks the size of the miss at .15+ where our sd does not (75%) | walk-forward 2022-25, n 1,144: -.05 [-.10, -.01] on the RAPM yardstick, +.09 [+.04, +.14] on the BPM change; our sd -.05 and +.04. Not shown: who will miss by more cannot be ranked |
+| H4 players 25 and under whose FT% rose 4+ points and 3-point rate rose 5+ points beat the forecast (45%) | RAPM yardstick +0.98 [+0.23, +1.72] (n 77), BPM change -0.14 [-0.48, +0.17]: the yardsticks disagree; FT% up alone +0.76 [+0.29, +1.23] vs +0.02. One yardstick only, not counted |
+| H6 second-half form deserves more weight for the young (45%) | deviation per point of form: -.03 [-.25, +.20] at 23 and under, +.11 at 24-26, -.03 at 27+: not shown |
+| H11 first year back from a lost season (50%) | n 35: -0.32 [-1.20, +0.66] and +0.08: too few to say |
+
+So the outside list adds nothing that survives: the only directions that hold on two yardsticks and
+repeat this season remain offseason movers (down) and young top-10 picks (up).
