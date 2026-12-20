@@ -472,6 +472,21 @@ Caches in `full_model/rapm/cache/`:
     fidelity on any tree model before shipping; ridge extrapolates honestly.
 
 ## 5. Validated findings you can build on
+- (2026-12-20) **Skills and styles atlas (description only; no forecast change).** Interactive article
+  `dashboard/research/index.html` (More -> Research); code `skills_atlas.py`, `styles_atlas.py`; data
+  `dashboard/data/research_skills.js`, `research_styles.js`; results
+  `docs/research/2026-12-20-player-skills-results.md`, `2026-12-20-team-styles-results.md`; priors first
+  (`2026-12-20-skills-and-styles-priors.md`). Players (3,275 seasons, 18 skills, 2015-2026): minutes to
+  half signal run from 15 (3-point attempt rate) to 2,155 (3-point accuracy); movers keep less of
+  usage, scoring volume, free-throw rate, assists and defensive rebounds (usage .78 vs .91) and the
+  same of shooting and defensive playmaking; the newer season deserves more weight for the young in 16
+  of 18 skills; with other skills fixed, usage goes with worse defense (-0.41 per SD [-0.52, -0.29]):
+  the lead to test next under a frozen plan. Teams (270 seasons, 17 styles, 2018-2026): shot diet is
+  half real within 5 games, opponent 3P% needs 149; forcing turnovers, defensive rebounding, assist
+  rate and pace carry over with the same coach and not with a new one (forcing turnovers .65 vs .08),
+  shot diet carries either way; no style predicts beating the preseason forecast (3 of 17 at 90%, 0
+  after allowing for 17 looks) or a game beyond ratings (1 of 6, 0 after). Data notes: stint POSS is
+  clock-based (cannot measure pace); 2026 box rows are the weakest (91.7% team-game score match).
 
 - BOOKER's differentiator is **context robustness**: zero mover penalty vs DARKO +0.15,
   LEBRON +0.13; movers-only forward prediction BOOKER > all. Trades/FA is our home turf.
