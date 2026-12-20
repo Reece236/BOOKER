@@ -490,6 +490,26 @@ Caches in `full_model/rapm/cache/`:
 ## 6. THE NULL GRAVEYARD — tested properly, failed, do not re-test as-was
 
 Player/skill:
+- (2026-12-20) **A different model class for PROJ: TabM, and a per-skill development model. Both no
+  ship** (`proj_models_test.py`, `docs/research/proj_models_test.json`; plan
+  `docs/preregistrations/2026-12-20-proj-tabm-and-skill-development.md`, frozen before the code). 1,342
+  pairs, forecasts 2020-2026, arm minus the shipped ridge, Spearman, 95% intervals, players resampled.
+  **TabM** in place of the ridge (`BOOKER_PROJ_MODEL=tabm`; package defaults, k 32, 3 seeds, early
+  stopping on the latest training season, run once, no tuning): pure RAPM -.0026 [-.0097, +.0046], real
+  +/- -.0053 [-.0130, +.0026], better in 3 and 2 of 7 seasons. It does NOT flatten the stars (top-20
+  forecasts 99.6% of the ridge's), so the old tree failure does not apply; it is simply no better. A
+  50/50 blend: .0000 and -.0019. **Per-skill development** (`forecast/skill_dev.py`,
+  `BOOKER_PROJ_DEV=1`): 18 skills each forecast walk-forward from three seasons of own history and
+  age bands, combined into one rating-point number. The skill forecasts themselves are good (11-16%
+  lower squared error than "no change"; BPM 29% lower under 23) but the impact forecast does not move:
+  -.0014 [-.0030, +.0003] and +.0008 [-.0008, +.0024]; under 25 -.0037 and -.0010. All 18 deltas as
+  separate features (`=2`, secondary): -.0017 pure RAPM, +.0059 [+.0002, +.0119] real +/-: one
+  yardstick only, not counted. Reading: the ridge is not leaving signal for a flexible model, and
+  knowing how a young player's box skills will grow does not tell you how his lineup impact will.
+  The under-25 gap to DARKO is not closed by this structure with these inputs. Do not retry either
+  without new inputs (tracking, or game-level rather than season-level skill history). Forward file:
+  `docs/proj_2027_forward_arms_models.csv`. `tabm` is an optional install, imported only when the flag
+  is set.
 - (2026-12-19) **Talent-changer research** (`docs/research/2026-12-19-talent-changers-results.md`; priors
   first; referee `2026-12-19-referee-proj-mover-top10.md`). 1,991 player-seasons vs BOOKER-PROJ, two
   yardsticks (pure RAPM, BPM change). A deviation is 4.2 rating pts SD, of which 2.1 [1.9, 2.3] (26%)

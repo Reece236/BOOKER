@@ -148,6 +148,48 @@ def _moved_off(X):
     return out
 
 
+# Plan docs/preregistrations/2026-12-20-proj-tabm-and-skill-development.md. Both default off.
+MODEL = os.environ.get("BOOKER_PROJ_MODEL", "ridge")      # "ridge" | "tabm" | "blend" (50/50, description only)
+DEV = os.environ.get("BOOKER_PROJ_DEV", "0")              # "1" = dev_value feature; "2" = all 18 skill deltas
+
+
+def _tabm_predict(Xtr, ytr, season_tr, Xte, seeds=(0, 1, 2)):
+    """TabM (package defaults, k=32) on standardised inputs; early stopping on the most recent
+    training season; mean of heads, averaged over seeds. Returns predictions in target units."""
+    import torch, tabm
+    mu, sd = ytr.mean(), ytr.std() or 1.0
+    val = season_tr == season_tr.max()
+    t = lambda a: torch.tensor(np.asarray(a), dtype=torch.float32)
+    Xa, ya, Xv, yv, Xt = t(Xtr[~val]), t((ytr[~val] - mu) / sd), t(Xtr[val]), t((ytr[val] - mu) / sd), t(Xte)
+    preds = []
+    for seed in seeds:
+        torch.manual_seed(seed); g = torch.Generator().manual_seed(seed)
+        m = tabm.TabM.make(n_num_features=Xtr.shape[1], d_out=1, k=32)
+        opt = torch.optim.AdamW(m.parameters(), lr=2e-3, weight_decay=3e-4)
+        best, best_state, bad = np.inf, None, 0
+        for _ in range(300):
+            m.train()
+            perm = torch.randperm(len(Xa), generator=g)
+            for i in range(0, len(perm), 256):
+                b_ = perm[i:i + 256]
+                opt.zero_grad()
+                loss = ((m(Xa[b_]).squeeze(-1) - ya[b_][:, None]) ** 2).mean()
+                loss.backward(); opt.step()
+            m.eval()
+            with torch.no_grad():
+                v = float(((m(Xv).squeeze(-1).mean(1) - yv) ** 2).mean())
+            if v < best - 1e-5:
+                best, bad = v, 0; best_state = {k_: w.clone() for k_, w in m.state_dict().items()}
+            else:
+                bad += 1
+                if bad >= 16:
+                    break
+        m.load_state_dict(best_state); m.eval()
+        with torch.no_grad():
+            preds.append(m(Xt).squeeze(-1).mean(1).numpy())
+    return np.mean(preds, axis=0) * sd + mu
+
+
 def _L(f, cols):
     p = CACHE / f
     if not p.exists():
@@ -260,6 +302,10 @@ def build(out_path=None):
         for f in YOUNG_X:
             X["young_x_" + f] = X.young * X[f]
         feats = feats + ["young_x_" + f for f in YOUNG_X]
+    if DEV in ("1", "2"):
+        from . import skill_dev
+        X = skill_dev.attach(X, pd.read_csv(RAPM / "booker_bookerformer_ratings.csv"))
+        feats = feats + (["dev_value"] if DEV == "1" else ["dev_" + k for k in skill_dev.SKILLS])
     # on/off gap: real on-court net minus the isolated rating. The 2026-07 bias
     # audit showed a calibrated dose of on-court reality predicts next season
     # beyond the isolated impact (resid corr +0.17 vs pure RAPM, both arbiters,
@@ -364,6 +410,10 @@ def build(out_path=None):
         sc = StandardScaler().fit(tr[feats].fillna(med))
         m = Ridge(alpha=10.0).fit(sc.transform(tr[feats].fillna(med)), tr.y_tgt)
         pred = m.predict(sc.transform(te[feats].fillna(med)))
+        if MODEL in ("tabm", "blend"):
+            tp_ = _tabm_predict(sc.transform(tr[feats].fillna(med)), tr.y_tgt.to_numpy(), tr.season.to_numpy(),
+                                sc.transform(te[feats].fillna(med)))
+            pred = tp_ if MODEL == "tabm" else 0.5 * pred + 0.5 * tp_
         gam = np.zeros(len(CFEATS))
         tr_p, tr_f, tr_a = [], [], []
         for t in made:
