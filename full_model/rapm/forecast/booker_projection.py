@@ -78,6 +78,76 @@ def _draft_feats(X):
     return X
 
 
+# Team-changers and young top-10 picks (plan docs/preregistrations/2026-12-19-proj-mover-top10.md).
+MOVER = os.environ.get("BOOKER_PROJ_MOVER", "0") == "1"
+TOP10 = os.environ.get("BOOKER_PROJ_TOP10", "0") == "1"
+
+
+def _mover_top10(X):
+    """moved: preseason team for season+1 (minutes_share roster) differs from the team in `season`.
+    top10_young: drafted top 10 and `season` is one of his first three seasons."""
+    from . import minutes_share as ms_
+    from . import player_impacts as pi_
+    moved = pd.Series(0.0, index=X.index)
+    for s_ in sorted(X.season.unique()):
+        pf = CACHE / f"players_{int(s_)}.csv"; tf = CACHE / f"teams_{int(s_)}.csv"
+        try:
+            nxt = ms_.load(int(s_) + 1)
+        except Exception:
+            nxt = None
+        if nxt is None or not len(nxt) or not pf.exists() or not tf.exists():
+            continue
+        ab = dict(zip(pd.read_csv(tf).TEAM_ID, pd.read_csv(tf).ABBR))
+        pl = pd.read_csv(pf).sort_values("MINUTES")
+        last = {int(p): ab.get(t) for p, t in zip(pl.PLAYER_ID, pl.TEAM_ID)}
+        now = dict(zip(nxt.PLAYER_ID.astype(int), nxt.team))
+        m = X.season == s_
+        moved[m] = [float(int(p) in now and last.get(int(p)) is not None and now[int(p)] != last[int(p)])
+                    for p in X.PLAYER_ID[m]]
+    X["moved"] = moved
+    dh = pd.read_csv(CACHE / "draft_history.csv")
+    dh["nm"] = dh.player.map(pi_.norm_name)
+    dh = dh.sort_values("draft_year").drop_duplicates("nm")
+    nm = X.player.map(pi_.norm_name)
+    yrs = X.season - nm.map(dict(zip(dh.nm, dh.draft_year)))
+    X["top10_young"] = ((nm.map(dict(zip(dh.nm, dh.pick))) <= 10) & (yrs >= 1) & (yrs <= 3)).astype(float)
+    return X
+
+
+# v2 (plan docs/preregistrations/2026-12-19-proj-mover-top10-v2.md): offseason movers and young
+# top-10 picks as residual-calibration features.
+CAL2 = os.environ.get("BOOKER_PROJ_CAL2", "0") == "1"
+
+
+def _moved_off(X):
+    """1 if the team of the player's first roster row in season+1 (within 14 days of that season's
+    first game) differs from the team of his last roster row in `season` (seq_players parquet)."""
+    out = pd.Series(0.0, index=X.index)
+    cache = {}
+
+    def rows(s_):
+        if s_ not in cache:
+            f = CACHE / f"seq_players_{s_}.parquet"
+            if not f.exists():
+                cache[s_] = None
+            else:
+                d = pd.read_parquet(f, columns=["date", "PLAYER_ID", "team"]).sort_values("date")
+                first = d.groupby("PLAYER_ID").head(1)
+                start = pd.to_datetime(d.date.min())
+                first = first[pd.to_datetime(first.date) <= start + pd.Timedelta(days=14)]
+                last = d.groupby("PLAYER_ID").tail(1)
+                cache[s_] = (dict(zip(first.PLAYER_ID.astype(int), first.team)), dict(zip(last.PLAYER_ID.astype(int), last.team)))
+        return cache[s_]
+    for s_ in sorted(X.season.unique()):
+        a, b_ = rows(int(s_)), rows(int(s_) + 1)
+        if a is None or b_ is None:
+            continue
+        last, first = a[1], b_[0]
+        m = X.season == s_
+        out[m] = [float(int(p) in first and int(p) in last and first[int(p)] != last[int(p)]) for p in X.PLAYER_ID[m]]
+    return out
+
+
 def _L(f, cols):
     p = CACHE / f
     if not p.exists():
@@ -183,6 +253,9 @@ def build(out_path=None):
     feats = FEATS + (DRAFT_FEATS if (DRAFT or YOUNG) else [])
     if DRAFT or YOUNG:
         X = _draft_feats(X)
+    if MOVER or TOP10:
+        X = _mover_top10(X)
+        feats = feats + (["moved"] if MOVER else []) + (["top10_young"] if TOP10 else [])
     if YOUNG:
         for f in YOUNG_X:
             X["young_x_" + f] = X.young * X[f]
@@ -264,6 +337,10 @@ def build(out_path=None):
             lambda v: (v - v.mean()) / (v.std() or 1.0))
         X["z_" + f] = z.clip(-1.5, 1.5).fillna(0.0)
     X["z_lob_score"] = X.lob_score.fillna(0.0)
+    if CAL2:
+        X["z_moved_off"] = _moved_off(X)
+        X["z_top10_young"] = _mover_top10(X.copy()).top10_young.values
+        CFEATS = CFEATS + ["moved_off", "top10_young"]
 
     rows = []
     made = {}          # feature season -> (te frame, raw ridge preds, recal'd preds)

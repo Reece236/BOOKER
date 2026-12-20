@@ -216,11 +216,59 @@ def age_shift(season):
     return _MOV[key]
 
 
+# Flat first-season penalty for team-changers (plan
+# docs/preregistrations/2026-12-19-mover-penalty-preseason.md).
+MOVER_PEN = os.environ.get("PRESEASON_MOVER_PEN", "0") == "1"
+
+
+def movers(data, season):
+    """Player ids whose projected team for `season` differs from their team in season - 1."""
+    key = ("movers", season)
+    if key not in _MOV:
+        out = set()
+        if (season - 1) in data.PLAYERS:
+            ab = dict(zip(data.TEAMS[season - 1].TEAM_ID, data.TEAMS[season - 1].ABBR))
+            pp = data.PLAYERS[season - 1].sort_values("MINUTES")
+            prev = {int(p): ab.get(t) for p, t in zip(pp.PLAYER_ID, pp.TEAM_ID)}
+            proj = ms.load(season)
+            out = {int(p) for p, t in zip(proj.PLAYER_ID.astype(int), proj.team) if prev.get(int(p)) is not None and prev[int(p)] != t}
+        _MOV[key] = out
+    return _MOV[key]
+
+
+def mover_penalty(data, season):
+    """Walk-forward rating-point shift for movers, from outcome seasons before `season`."""
+    key = ("pen", season)
+    if key in _MOV:
+        return _MOV[key]
+    pen = 0.0
+    prp = CACHE / "pure_rapm.csv"
+    if RATINGS.exists() and prp.exists():
+        pr = pd.read_csv(prp)
+        d = _age_panel().merge(pr[pr.minutes >= 500][["PLAYER_ID", "season", "pure_rapm"]], on=["PLAYER_ID", "season"])
+        d = d[d.season < season]
+        if d.season.nunique() >= 3:
+            mv = np.array([int(p) in movers(data, int(s_)) for p, s_ in zip(d.PLAYER_ID, d.season)])
+            b, a0 = np.polyfit(d.aged, d.pure_rapm, 1)
+            res = (d.pure_rapm - (a0 + b * d.aged)).to_numpy()
+            n = int(mv.sum())
+            if n >= 30:
+                pen = float((res[mv].mean() - res[~mv].mean()) / b * n / (n + 100.0))
+    _MOV[key] = pen
+    return pen
+
+
 def _bump(imp, data, season):
     if SOPH_TOP10_BUMP:
         for pid in soph_top10(data, season):
             if pid in imp:
                 imp[pid] = imp[pid] + SOPH_TOP10_BUMP
+    if MOVER_PEN:
+        pen = mover_penalty(data, season)
+        if pen:
+            for pid in movers(data, season):
+                if pid in imp:
+                    imp[pid] = imp[pid] + pen
     if AGE_FIX:
         for pid, dv in age_shift(season).items():
             if pid in imp:

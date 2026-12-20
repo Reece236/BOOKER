@@ -1,0 +1,38 @@
+{
+ "U_range": [
+  1.8,
+  3.39
+ ],
+ "rank_corr_U_vs_abs_performance_miss": [
+  0.031,
+  -0.068,
+  0.133
+ ],
+ "rank_corr_U_vs_abs_net_miss": [
+  0.049,
+  -0.049,
+  0.145
+ ],
+ "rank_corr_current_band_vs_abs_net_miss": [
+  0.015,
+  -0.078,
+  0.114
+ ],
+ "rmse_net_miss_by_U_tercile": {
+  "low": [
+   3.7,
+   3.31,
+   90
+  ],
+  "mid": [
+   3.87,
+   3.23,
+   90
+  ],
+  "high": [
+   3.75,
+   3.23,
+   90
+  ]
+ }
+}

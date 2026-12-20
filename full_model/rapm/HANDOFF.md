@@ -55,7 +55,9 @@ season-s pure RAPM at ρ .65 (was .38). **Any prior-only use for season s reads 
 next-season rating.
 
 **No realized minutes anywhere in a forecast.** `forecast/minutes_share.py` projects
-minutes SHARES per team: rosters = opening rotation (first 10 team games) historically,
+minutes SHARES per team: rosters = opening roster historically (everyone who plays in the team's
+first game, plus returners whose last team in s-1 and first team in s match; `minutes_share.opening_roster`;
+an earlier version used the first 10 team games),
 ESPN for live; ridge on prev/prev2 presence, games share, rating through s−1, roster rank
 / z, position-depth "fit", age, rookie, team change. Walk-forward RMSE 594 min vs 676 for
 last-season share. Opening rosters absorb only ~4.5/5 presence historically → shares are
@@ -488,6 +490,29 @@ Caches in `full_model/rapm/cache/`:
 ## 6. THE NULL GRAVEYARD — tested properly, failed, do not re-test as-was
 
 Player/skill:
+- (2026-12-19) **Talent-changer research** (`docs/research/2026-12-19-talent-changers-results.md`; priors
+  first; referee `2026-12-19-referee-proj-mover-top10.md`). 1,991 player-seasons vs BOOKER-PROJ, two
+  yardsticks (pure RAPM, BPM change). A deviation is 4.2 rating pts SD, of which 2.1 [1.9, 2.3] (26%)
+  is still there a season later; the stated rating sd does not rank it (rho -.03). Lasting SD is largest
+  for risers (2.95), top-10 picks in seasons 2-4 (2.87), 2nd-season players (2.81), usage 25%+ (2.67),
+  age <= 21 (2.61); smallest for movers (1.82), shooters (1.59), 30-32 (1.59), 33+ (~0). Direction, both
+  yardsticks: OFFSEASON MOVERS fall short (-0.70 [-1.03, -0.38] with the v1 flag; movers minus stayers
+  -0.92 with the clean flag), top-10 picks in seasons 2-4 exceed (+0.76 [+0.12, +1.38]), stars +0.68,
+  30+ about -0.4; both headline patterns repeat on 2026-27 to date (movers -0.73 [-1.48, +0.03], n 73;
+  young top-10 +2.07 [+0.53, +3.73], n 25). Selected from 36 groups on these seasons.
+  Forecast arms, all frozen first, NONE shipped: v1 ridge features (`BOOKER_PROJ_MOVER/TOP10`) passed
+  its 90% rule (+.0025 [+.0001, +.0047] pure RAPM; +.0034 [+.0011, +.0058] real +/-) but the referee
+  found the flag counted deadline trades (22%) and a training/live mismatch, and it removed 24% / 9% of
+  the bias; v2 calibration-step indicators with a clean offseason flag (`BOOKER_PROJ_CAL2`): +.0014
+  [-.0057, +.0088] / +.0039 [-.0036, +.0115] (95%), 4 of 7 seasons (all four with enough history), 46%
+  of the mover gap removed: fails its stricter rule. Preseason engine flat mover penalty
+  (`PRESEASON_MOVER_PEN`, about -0.5 to -0.6 pts walk-forward): +.018 wins RMSE [-.044, +.075], no ship.
+  Forward test frozen: `docs/proj_2027_forward_arms.csv` (base, v1, v2 forecasts for 2026-27) and the
+  2027-28 forecast. Teams: no team type is reliably harder to forecast (band width vs |miss| rho .03).
+  Outside-research memo (`2026-12-19-who-changes-talent.md`) tests, all null or one-yardstick: a
+  walk-forward variance model cannot rank the size of the miss (rho -.05 / +.09); career minutes within
+  age; FT% and 3-point-rate risers (+0.98 on RAPM, -0.14 on BPM change); second-half form by age; lost
+  seasons (n 35).
 - (2026-12-15) **Shot-outcome defense as an added predictor** (`shot_defense_test.py`, plan
   `docs/preregistrations/2026-12-15-shot-defense-increment.md`): shot_defense `def_rapm` with post-fix
   BOOKER defense, walk-forward, next-season D-RAPM -.002 [-.008, +.004], raw on-court -.002 [-.008,
