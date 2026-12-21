@@ -3970,6 +3970,7 @@
     ["matchups", "Matchups", "Team vs team skill comparison"],
     ["gameodds", "Game Odds", "Model vs market: log-loss, calibration, ROI"],
     ["benchmarks", "Benchmarks", "BOOKER vs DARKO, LEBRON, EPM and RAPM, out of sample"],
+    ["research", "Research", "Skills and styles atlas: what is real, what lasts, what travels"],
     ["diagnostics", "Diagnostics", "Calibration and model health"],
     ["method", "Methodology", "How BOOKER works, end to end"],
   ];
@@ -3979,7 +3980,9 @@
       `<button class="more-item" data-view="${v}"><b>${t}</b></button>`).join("");
   }
   $("#fm-more").addEventListener("click", (e) => {
-    const b = e.target.closest(".more-item"); if (b) routeView(b.dataset.view);
+    const b = e.target.closest(".more-item");
+    if (b && b.dataset.view === "research") { location.href = "research/index.html"; return; }
+    if (b) routeView(b.dataset.view);
   });
 
   /* ---- single cream theme ------------------------------------------------------ */

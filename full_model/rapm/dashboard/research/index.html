@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>What is real, what lasts, what travels: an atlas of NBA skills and team styles &middot; BOOKER</title>
+<link rel="stylesheet" href="atlas.css" />
+</head>
+<body>
+<div class="top"><b>BOOKER</b><span>Research</span><span class="sp"></span><a href="../index.html">&larr; Back to the site</a></div>
+<div class="layout">
+<nav class="toc">
+  <div class="grp">Start</div>
+  <a href="#intro">Six questions</a>
+  <div class="grp">Part one: players</div>
+  <a href="#speed">How fast a skill shows</a>
+  <a href="#map">What lasts and what it is worth</a>
+  <a href="#age">How skills age</a>
+  <a href="#move">What survives a trade</a>
+  <a href="#jump">When a number jumps</a>
+  <a href="#value">What each skill is worth</a>
+  <a href="#player">Look up a player</a>
+  <a href="#pscore">What I expected, scored</a>
+  <div class="grp">Part two: teams</div>
+  <a href="#tspeed">How fast a style shows</a>
+  <a href="#tmap">A map of team styles</a>
+  <a href="#tcoach">Coach or roster</a>
+  <a href="#twin">What wins</a>
+  <a href="#tmiss">Styles and surprise seasons</a>
+  <a href="#tmatch">Style matchups</a>
+  <a href="#tscore">What I expected, scored</a>
+  <div class="grp">End</div>
+  <a href="#limits">Limits and data</a>
+</nav>
+<main>
+<div class="kicker">BOOKER research &middot; December 2026</div>
+<h1>What is real, what lasts, what travels</h1>
+<p class="dek">An atlas of every player skill and team style we can measure. For each one: how quickly it shows, how much carries to next season, how it ages, whether it survives a move, and what it is worth.</p>
+<div class="by">Seasons 2014-15 to 2025-26 for players, 2017-18 to 2025-26 for teams &middot; every range is a 90% interval &middot; description only: nothing here changes a BOOKER forecast</div>
+
+<h2 id="intro">Six questions, asked of everything</h2>
+<p>A box score is a mix of three things: what a player can do, what his team asks him to do, and luck. A forecast is only as good as its sense of which is which. A scorer whose usage jumped has probably changed. A shooter who made 44% of his threes has probably been lucky. The first number is almost all signal after a week; the second is mostly noise after a full season.</p>
+<p>This page asks the same questions of <span class="num" data-v="order.length" data-d="0"></span> player skills, and then of team styles:</p>
+<ol>
+  <li><b>How fast does it show?</b> How many minutes until half of what you see is real.</li>
+  <li><b>Does it last?</b> How much of this season's edge is there next season.</li>
+  <li><b>How does it age?</b> When it peaks and how fast it goes.</li>
+  <li><b>Does it travel?</b> What happens to it when a player changes teams.</li>
+  <li><b>When it jumps, is the jump real?</b> How much of a one-year change is kept.</li>
+  <li><b>What is it worth?</b> Rating points per 100 possessions, with the other skills held fixed.</li>
+</ol>
+<p>The sample is <span class="num" data-v="meta.player_seasons" data-d="0"></span> seasons by <span class="num" data-v="meta.players" data-d="0"></span> players who were on the floor for about 970 minutes or more. Every number is measured against that season's league average, so the league's drift toward the three does not count as anyone improving.</p>
+<div class="take"><b>The short version</b>What a player is asked to do shows in days and travels badly. How well he shoots takes years to know and mostly does not change. Young players' jumps are real more often than older players'. A change of team costs a creator part of his role and leaves a rebounder or shot-blocker untouched.</div>
+<details class="box"><summary>How to read the ranges</summary>
+<p>A range in brackets is a 90% interval: the data are consistent with any value inside it. It comes from re-drawing the set of players 1,000 times with replacement and repeating the calculation. When a range includes zero, the honest reading is "not shown".</p>
+<p>I wrote down what I expected before running any of this, with odds. The scorecards at the end of each part show where I was right and wrong.</p></details>
+
+<div class="part">Part one &middot; players</div>
+
+<h2 id="speed">How fast a skill shows</h2>
+<p>Split a player's games into odd and even. If a number reflects something he does, the two halves agree. If it reflects luck, they don't. From how well they agree we get one figure per skill: the minutes it takes before half of the difference between players is real.</p>
+<p>Usage needs <span class="num" data-v="results.usg.stabilization.half_signal_minutes" data-d="0"></span> minutes, less than one game. Three-point accuracy needs <span class="num" data-v="results.fg3_pct.stabilization.half_signal_minutes" data-d="0"></span>, most of a season as a starter, or about <span class="num" data-v="results.fg3_pct.stabilization.half_signal_attempts" data-d="0"></span> attempts. Drag the slider to see what you know after any stretch of play.</p>
+<figure class="fig"><div id="fig-speed"></div>
+<figcaption><b>Figure 1. What you know after a given number of minutes.</b> Each bar is the share of the spread between players that is real at that point. Orange bars are offensive skills and blue are defensive. Hover for the interval; click a bar to follow that skill through the rest of the page.</figcaption></figure>
+<p>The order is a ranking of how much of each number is choice and how much is chance. Whether to shoot a three is a decision made dozens of times a night, so it shows at once. Whether it goes in is close to a coin weighted 36 to 64, and a coin takes a long time to reveal its weight. Free throws settle about six times faster than threes because shooters differ far more at the line than behind the arc.</p>
+<details class="box"><summary>How it's measured</summary>
+<p>For each player-season, games are numbered in order and split into odd and even. Each half's rate is centered on the league average for that season. With <i>r</i> the correlation between halves across players and <i>n</i> the average minutes in a half, the minutes to half signal are <i>n</i>(1 &minus; <i>r</i>)/<i>r</i>, and the share that is real after <i>m</i> minutes is <i>m</i>/(<i>m</i> + that figure). Percentages require a minimum of attempts, which leaves out non-shooters and makes those figures apply to players who take the shot.</p></details>
+
+<h2 id="map">What lasts, and what it is worth</h2>
+<p>Two things make a skill matter to a forecast: it has to come back next season, and it has to move the scoreboard. The map below puts every skill on those two axes. Up and to the right is where a front office wants to be right: steady and valuable.</p>
+<figure class="fig"><div id="fig-map"></div>
+<figcaption><b>Figure 2. The skill map.</b> Across: the correlation between a player's number this season and next. Up: what one standard deviation is worth in rating points per 100 possessions, with all the other skills held fixed (bars are 90% intervals). Switch between overall, offense and defense. Click a dot to select the skill.</figcaption></figure>
+<p>Three things stand out. Assists and scoring are worth the most. Usage is worth less than nothing once scoring is held fixed: two players who score the same, one of whom needs more possessions to do it, are not equal. And usage costs on defense, about <span class="num" data-v="value.d_rapm.usg.joint" data-sg="1"></span> points per standard deviation: players who carry the offense defend worse than their other numbers suggest.</p>
+<p>Three-point accuracy sits at the bottom left. It is not that making threes doesn't matter. One season of it is so noisy that it tells you almost nothing extra once you know how often a player shoots them, and how often he shoots them is the steadiest number on the page (<span class="num" data-v="results.fg3a_rate.persistence.r"></span>).</p>
+
+<h2 id="age">How skills age</h2>
+<p>Players do not age as a block. Each skill has its own clock. The curve for a skill is built from how the same players changed from one season to the next at each age, then added up.</p>
+<figure class="fig"><div id="fig-age"></div>
+<figcaption><b>Figure 3. One clock per skill.</b> The level of the selected skill at each age, relative to its best age, in standard deviations of the spread between players. The band is the 90% interval. Below, every skill in order of when it peaks; click one to enlarge it. Hover the large chart for the change at each age.</figcaption></figure>
+<p>Athletic skills come first and go first: blocks are highest at <span class="num" data-v="results.blk100.aging.peak_age" data-d="0"></span>, offensive rebounds at <span class="num" data-v="results.oreb100.aging.peak_age" data-d="0"></span>, steals at <span class="num" data-v="results.stl100.aging.peak_age" data-d="0"></span>. Scoring and usage peak at <span class="num" data-v="results.pts100.aging.peak_age" data-d="0"></span>. Passing peaks at <span class="num" data-v="results.ast100.aging.peak_age" data-d="0"></span> and then holds. The share of shots taken from three never stops rising: players move outward for their whole careers.</p>
+<p>The biggest gains are early. Between 19 and 25 the typical player gains <span class="num" data-v="results.pts100.aging.change_19_to_25" data-sg="1"></span> standard deviations of scoring and <span class="num" data-v="results.pts_oe100.aging.change_19_to_25" data-sg="1"></span> of shot-making. Between 27 and 33 he gives back <span class="num" data-v="results.pts100.aging.change_27_to_33" data-sg="1"></span> of scoring.</p>
+<details class="box"><summary>How it's measured, and its bias</summary>
+<p>For every pair of consecutive qualifying seasons by the same player, take the change in his season-centered number. Average the changes at each age, smooth over three ages, and add them up. The curve is set to zero at its highest point.</p>
+<p>This uses only players who qualified in both seasons. Players who decline out of the league are missing, so real declines late in a career are steeper than drawn. For turnovers and fouls, "best age" marks where the number is highest, which is the worst age.</p></details>
+
+<h2 id="move">What survives a change of team</h2>
+<p>BOOKER's earlier research found that players who change teams fall about 0.9 rating points short of their forecast, relative to those who stay. This is the skill-by-skill version of that finding. For each skill, compare how much of last season's edge carries over for players who moved in the offseason and for players who stayed.</p>
+<figure class="fig"><div id="fig-move"></div>
+<figcaption><b>Figure 4. Movers against stayers.</b> Filled dots are players who changed teams in the offseason, open dots are players who stayed (2018 to 2026; <span data-v="results.usg.portability.n_movers" data-d="0"></span> movers). Bold rows are those whose 90% interval excludes no difference. Switch to see the average change and the size of the swings.</figcaption></figure>
+<p>The skills that travel badly are the ones a team hands out. A mover keeps <span class="num" data-v="results.usg.portability.carry_movers.v"></span> of his usage edge against <span class="num" data-v="results.usg.portability.carry_stayers.v"></span> for a stayer, and the same for scoring volume, assists, free-throw rate and defensive rebounds. These are shares of a pie, and a new team cuts the pie differently.</p>
+<p>What a player owns goes with him. Three-point rate, shot-making, rim finishing, blocks, offensive rebounds and free-throw accuracy carry over the same either way. Scoring efficiency does not fall on average (<span class="num" data-v="results.ts.portability.mean_change_diff_sd.v" data-sg="1"></span> standard deviations against stayers). Finishing at the rim does, by <span class="num" data-v="results.raw_rim.portability.mean_change_diff_sd.v" data-sg="1"></span>. So most of the shortfall for movers looks like a smaller role, not a worse player.</p>
+
+<h2 id="jump">When a number jumps, is the jump real?</h2>
+<p>A player was at one level two seasons ago and a different one last season. Where will he be next? The answer is a blend, and the blend differs by skill. Set the two sliders and watch the expectation move.</p>
+<figure class="fig"><div id="fig-jump"></div>
+<figcaption><b>Figure 5. How much of a jump is kept.</b> Top: the expected level next season given the last two, for the selected skill. Bottom: for every skill, the weight on last season (dark), on the season before (light), and the remainder, which is the pull back toward the league average. Switch between all players, the young and the old.</figcaption></figure>
+<p>For role numbers, believe the new season: about <span class="num" data-v="results.fg3a_rate.jumps.all.b_new" data-pct="1"></span> of a jump in three-point rate and <span class="num" data-v="results.usg.jumps.all.b_new" data-pct="1"></span> of a jump in usage is kept. For three-point accuracy only <span class="num" data-v="results.fg3_pct.jumps.all.b_new" data-pct="1"></span> is, and the season before counts nearly as much as the last one.</p>
+<p>Age changes the answer. In <span class="num">16 of 18</span> skills the newer season deserves more weight for players 24 and under than for players 28 and over. A young player's jump in free-throw accuracy gets <span class="num" data-v="results.ft_pct.jumps.young.weight_new" data-pct="1"></span> of the weight; an older player's gets <span class="num" data-v="results.ft_pct.jumps.old.weight_new" data-pct="1"></span>.</p>
+
+<h2 id="value">What each skill is worth</h2>
+<p>Figure 2 showed worth against staying power. Here is worth alone, with two readings side by side: the skill with everything else held fixed (the bar), and the skill looked at alone (the tick). When the two differ, the skill is standing in for something else.</p>
+<figure class="fig"><div id="fig-value"></div>
+<figcaption><b>Figure 6. Rating points per standard deviation.</b> The outcome is lineup-based plus-minus with no box-score information in it (pure RAPM), same season, <span data-v="value.n" data-d="0"></span> player-seasons. Faded bars have intervals that include zero.</figcaption></figure>
+<p>Usage is the clearest case. Alone it looks valuable, because good players have the ball. With scoring held fixed it turns negative. Rim rate is the reverse on defense: alone it looks good because big men protect the rim, and with blocks and rebounds held fixed nothing is left.</p>
+<details class="box"><summary>How it's measured, and what it is not</summary>
+<p>A ridge regression of pure RAPM on all 18 standardized skills at once (penalty 50), with players re-drawn for the intervals. It is an association in one season. It says what kinds of players tend to have good lineups; it does not say that teaching a player to pass more would add that many points.</p></details>
+
+<h2 id="player">Look up a player</h2>
+<p>Every qualifying season for every player, for each skill. The dashed line is what a typical player would have done from the same starting point: the skill's age curve plus the usual pull toward average.</p>
+<figure class="fig"><div id="fig-player"></div>
+<figcaption><b>Figure 7. One player, one skill, and the whole profile.</b> Percentiles are among players with about 970 minutes or more that season. Hover a point for the raw number.</figcaption></figure>
+
+<h2 id="pscore">What I expected, scored</h2>
+<p>These were written and committed before the analysis ran.</p>
+<div id="priors-skills"></div>
+
+<div class="part">Part two &middot; teams</div>
+<div id="teams-part"></div>
+
+<h2 id="limits">Limits and data</h2>
+<ul>
+  <li>Everything here is description of seasons already played. Nothing has been tested on a season it had not seen, and nothing changes a BOOKER forecast.</li>
+  <li>There is no tracking data. Skills that need it (drive direction, defensive positioning, off-ball movement) are not on this page.</li>
+  <li>Only players and seasons with enough minutes are counted, so players who fell out of the league are missing from the aging and carry-over figures.</li>
+  <li>"Worth" is an association within a season, not the effect of changing a skill.</li>
+</ul>
+<p>The numbers behind every figure are in two files: <a href="../data/research_skills.js">research_skills.js</a> and <a href="../data/research_styles.js">research_styles.js</a>. The code is <code>skills_atlas.py</code> and <code>styles_atlas.py</code> in the repository.</p>
+<div class="foot">BOOKER &middot; generated <span data-v="meta.generated_utc"></span></div>
+</main>
+</div>
+<script src="../data/research_skills.js"></script>
+<script src="../data/research_styles.js" onerror="void 0"></script>
+<script src="atlas.js"></script>
+<script src="atlas_teams.js"></script>
+</body>
+</html>
