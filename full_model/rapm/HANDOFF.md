@@ -543,6 +543,18 @@ Player/skill:
   without new inputs (tracking, or game-level rather than season-level skill history). Forward file:
   `docs/proj_2027_forward_arms_models.csv`. `tabm` is an optional install, imported only when the flag
   is set.
+- (2026-12-21) **Context-neutral ratings (coach and lineup fit fitted as separate effects, then added
+  back): failed, stage 2 not started** (`context_neutral_test.py`,
+  `docs/research/2026-12-21-context-neutral-results.md`; plan
+  `docs/preregistrations/2026-12-21-context-neutral-ratings.md`). Lineup ridge on 3-season windows,
+  players only vs players + coach effects (penalty 4x) + the walk-forward fit term; 1,155 pairs, 197
+  offseason movers, forecasts 2021-2026. Neutral + next coach vs standard, Spearman with next season:
+  movers -.070 [-.122, -.016] pure RAPM, -.011 [-.061, +.044] real +/-; stayers -.034 [-.053, -.016] and
+  -.036 [-.057, -.016], worse in 6 of 6 seasons; adding fit with the next team's top lineup does not
+  recover it. Coach effects SD 0.4-0.5 per 100 (0.08 per player); neutral vs standard r .94-.96; mover
+  gap -1.03 -> -0.88. Reading: what a lineup regression labels fit and coach is mostly the player's own
+  portable value or noise. Do not strip context out of BookerFormer ratings; show fit and coach only as
+  separate description, never subtracted.
 - (2026-12-20) **Coach ratings: small, not predictive, description only** (`coach_ratings.py`,
   `docs/research/coach_ratings.json`, page `dashboard/research/coaches.html`; plan
   `docs/preregistrations/2026-12-20-coach-ratings.md`, frozen first). Rating = shrunk average of the

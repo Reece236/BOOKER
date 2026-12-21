@@ -1,0 +1,335 @@
+{
+ "freeze": "abfbb36",
+ "n": 1155,
+ "movers": 197,
+ "by_window": {
+  "2020": {
+   "n": 181,
+   "fit_coef": 0.872,
+   "coach_sd": 0.396,
+   "coach_max_abs": 0.9,
+   "r_neutral_vs_standard": 0.9425,
+   "sd_shift": 0.632
+  },
+  "2021": {
+   "n": 187,
+   "fit_coef": 0.815,
+   "coach_sd": 0.47,
+   "coach_max_abs": 0.94,
+   "r_neutral_vs_standard": 0.9507,
+   "sd_shift": 0.619
+  },
+  "2022": {
+   "n": 199,
+   "fit_coef": 0.908,
+   "coach_sd": 0.429,
+   "coach_max_abs": 0.97,
+   "r_neutral_vs_standard": 0.9554,
+   "sd_shift": 0.581
+  },
+  "2023": {
+   "n": 203,
+   "fit_coef": 0.945,
+   "coach_sd": 0.441,
+   "coach_max_abs": 0.97,
+   "r_neutral_vs_standard": 0.9436,
+   "sd_shift": 0.65
+  },
+  "2024": {
+   "n": 197,
+   "fit_coef": 0.812,
+   "coach_sd": 0.524,
+   "coach_max_abs": 1.35,
+   "r_neutral_vs_standard": 0.9608,
+   "sd_shift": 0.569
+  },
+  "2025": {
+   "n": 188,
+   "fit_coef": 0.816,
+   "coach_sd": 0.501,
+   "coach_max_abs": 1.07,
+   "r_neutral_vs_standard": 0.9612,
+   "sd_shift": 0.619
+  }
+ },
+ "A1": {
+  "movers": {
+   "pure_rapm": {
+    "n": 197,
+    "rho_base": 0.3425,
+    "rho_arm": 0.2777,
+    "diff": -0.0648,
+    "ci90": [
+     -0.1155,
+     -0.0123
+    ],
+    "seasons_improved": "1/6"
+   },
+   "real_pm": {
+    "n": 197,
+    "rho_base": 0.2767,
+    "rho_arm": 0.2584,
+    "diff": -0.0183,
+    "ci90": [
+     -0.068,
+     0.0349
+    ],
+    "seasons_improved": "2/6"
+   }
+  },
+  "stayers": {
+   "pure_rapm": {
+    "n": 958,
+    "rho_base": 0.4445,
+    "rho_arm": 0.4075,
+    "diff": -0.037,
+    "ci90": [
+     -0.0561,
+     -0.0181
+    ],
+    "seasons_improved": "0/6"
+   },
+   "real_pm": {
+    "n": 958,
+    "rho_base": 0.4179,
+    "rho_arm": 0.374,
+    "diff": -0.0439,
+    "ci90": [
+     -0.066,
+     -0.0234
+    ],
+    "seasons_improved": "0/6"
+   }
+  },
+  "all": {
+   "pure_rapm": {
+    "n": 1155,
+    "rho_base": 0.4347,
+    "rho_arm": 0.3971,
+    "diff": -0.0376,
+    "ci90": [
+     -0.0549,
+     -0.0205
+    ],
+    "seasons_improved": "0/6"
+   },
+   "real_pm": {
+    "n": 1155,
+    "rho_base": 0.4049,
+    "rho_arm": 0.3667,
+    "diff": -0.0382,
+    "ci90": [
+     -0.0571,
+     -0.0201
+    ],
+    "seasons_improved": "0/6"
+   }
+  }
+ },
+ "A2": {
+  "movers": {
+   "pure_rapm": {
+    "n": 197,
+    "rho_base": 0.3425,
+    "rho_arm": 0.273,
+    "diff": -0.0695,
+    "ci90": [
+     -0.1217,
+     -0.0158
+    ],
+    "seasons_improved": "1/6"
+   },
+   "real_pm": {
+    "n": 197,
+    "rho_base": 0.2767,
+    "rho_arm": 0.2662,
+    "diff": -0.0105,
+    "ci90": [
+     -0.0614,
+     0.0442
+    ],
+    "seasons_improved": "2/6"
+   }
+  },
+  "stayers": {
+   "pure_rapm": {
+    "n": 958,
+    "rho_base": 0.4445,
+    "rho_arm": 0.4101,
+    "diff": -0.0344,
+    "ci90": [
+     -0.0531,
+     -0.0161
+    ],
+    "seasons_improved": "0/6"
+   },
+   "real_pm": {
+    "n": 958,
+    "rho_base": 0.4179,
+    "rho_arm": 0.3819,
+    "diff": -0.036,
+    "ci90": [
+     -0.0573,
+     -0.0156
+    ],
+    "seasons_improved": "0/6"
+   }
+  },
+  "all": {
+   "pure_rapm": {
+    "n": 1155,
+    "rho_base": 0.4347,
+    "rho_arm": 0.399,
+    "diff": -0.0357,
+    "ci90": [
+     -0.0528,
+     -0.0191
+    ],
+    "seasons_improved": "0/6"
+   },
+   "real_pm": {
+    "n": 1155,
+    "rho_base": 0.4049,
+    "rho_arm": 0.3752,
+    "diff": -0.0297,
+    "ci90": [
+     -0.0485,
+     -0.0116
+    ],
+    "seasons_improved": "0/6"
+   }
+  }
+ },
+ "A3": {
+  "movers": {
+   "pure_rapm": {
+    "n": 197,
+    "rho_base": 0.3425,
+    "rho_arm": 0.2958,
+    "diff": -0.0467,
+    "ci90": [
+     -0.1355,
+     0.0452
+    ],
+    "seasons_improved": "2/6"
+   },
+   "real_pm": {
+    "n": 197,
+    "rho_base": 0.2767,
+    "rho_arm": 0.229,
+    "diff": -0.0478,
+    "ci90": [
+     -0.1395,
+     0.0467
+    ],
+    "seasons_improved": "2/6"
+   }
+  },
+  "stayers": {
+   "pure_rapm": {
+    "n": 958,
+    "rho_base": 0.4445,
+    "rho_arm": 0.4131,
+    "diff": -0.0314,
+    "ci90": [
+     -0.0605,
+     -0.0019
+    ],
+    "seasons_improved": "0/6"
+   },
+   "real_pm": {
+    "n": 958,
+    "rho_base": 0.4179,
+    "rho_arm": 0.3986,
+    "diff": -0.0192,
+    "ci90": [
+     -0.0505,
+     0.0125
+    ],
+    "seasons_improved": "2/6"
+   }
+  },
+  "all": {
+   "pure_rapm": {
+    "n": 1155,
+    "rho_base": 0.4347,
+    "rho_arm": 0.4054,
+    "diff": -0.0293,
+    "ci90": [
+     -0.0565,
+     -0.0018
+    ],
+    "seasons_improved": "1/6"
+   },
+   "real_pm": {
+    "n": 1155,
+    "rho_base": 0.4049,
+    "rho_arm": 0.3847,
+    "diff": -0.0201,
+    "ci90": [
+     -0.0483,
+     0.009
+    ],
+    "seasons_improved": "2/6"
+   }
+  }
+ },
+ "mover_gap_rating_pts": {
+  "S": {
+   "mover_minus_stayer": -1.033,
+   "ci90": [
+    -1.481,
+    -0.564
+   ]
+  },
+  "A1": {
+   "mover_minus_stayer": -0.864,
+   "ci90": [
+    -1.301,
+    -0.429
+   ]
+  },
+  "A2": {
+   "mover_minus_stayer": -0.876,
+   "ci90": [
+    -1.32,
+    -0.433
+   ]
+  },
+  "A3": {
+   "mover_minus_stayer": -1.594,
+   "ci90": [
+    -2.442,
+    -0.744
+   ]
+  }
+ },
+ "context_parts_sd": {
+  "coach_part": 0.084,
+  "fit_part": 2.139,
+  "fit_part_abs_p90": 3.841
+ },
+ "decision": "null: ratings unchanged; decomposition is description only",
+ "sensitivity_A2_diff": {
+  "coach_penalty_1x": {
+   "movers": {
+    "pure_rapm": -0.0512,
+    "real_pm": 0.0122
+   },
+   "all": {
+    "pure_rapm": -0.0371,
+    "real_pm": -0.0356
+   }
+  },
+  "coach_penalty_16x": {
+   "movers": {
+    "pure_rapm": -0.073,
+    "real_pm": -0.019
+   },
+   "all": {
+    "pure_rapm": -0.0395,
+    "real_pm": -0.0312
+   }
+  }
+ }
+}
