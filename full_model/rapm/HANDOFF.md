@@ -505,6 +505,24 @@ Caches in `full_model/rapm/cache/`:
 ## 6. THE NULL GRAVEYARD — tested properly, failed, do not re-test as-was
 
 Player/skill:
+- (2026-12-20) **Shot predictability vs playoff drop: null** (`forecast/versatility.py`,
+  `versatility_test.py`, `docs/research/versatility_test.json`; plan
+  `docs/preregistrations/2026-12-20-versatility-rerun-and-net-shrink.md`). Asked whether one-dimensional
+  scorers (the "can't go left" case) lose more in the playoffs. First run in a cloud session on a stale
+  branch; this is the corrected re-run on main (one expected-make baseline, age controlled, players
+  resampled). Four features on 3,252 player-seasons 2016-2025: side lopsidedness of self-created and
+  driving shots (year-to-year r .50), weak-vs-strong-side efficiency (r .01, noise), shot-diet entropy
+  (.81), creator load (.85). Career playoff-minus-regular rating gap: all four 90% intervals span 0,
+  largest 0.11 rating pts per SD vs a 0.5 bar. Playoff shot-making: lopsided players hold up slightly
+  BETTER (+0.80 pts/100 shots per SD [+0.08, +1.45]), others span 0. The proxy does not see handedness
+  (Jaylen Brown is at the 10th percentile for lopsidedness); that needs drive-direction tracking. No
+  adjustment, no player-page row. Playoff shot charts: `data_ingest/fetch_shotdetail.py --po`.
+- (2026-12-20) **Shrinking preseason team nets toward the league mean: no ship** (`net_shrink_test.py`,
+  same plan). The cloud session saw a 0.7 slope on the October engine and built a walk-forward shrink
+  (branch commit 0659390, not ported). On the current engine the slope of actual on forecast net is
+  .95 over 2018-2026 and 1.06 over the 2021-2026 test seasons; walk-forward slopes .83 to .93; net RMSE
+  3.998 -> 4.030, +0.032 [-0.015, +0.081], worse in 5 of 6 seasons. The current forecast is not
+  overconfident in spread; do not re-add the shrink.
 - (2026-12-20) **A different model class for PROJ: TabM, and a per-skill development model. Both no
   ship** (`proj_models_test.py`, `docs/research/proj_models_test.json`; plan
   `docs/preregistrations/2026-12-20-proj-tabm-and-skill-development.md`, frozen before the code). 1,342

@@ -1,0 +1,100 @@
+{
+ "freeze": "5544fb0",
+ "player_seasons": 3252,
+ "with_playoff_shots": 781,
+ "reliability": {
+  "side_bias": [
+   0.5,
+   1280
+  ],
+  "side_eff_gap": [
+   0.01,
+   1280
+  ],
+  "diet_entropy": [
+   0.81,
+   2288
+  ],
+  "creator_load": [
+   0.85,
+   2288
+  ]
+ },
+ "jaylen_brown_side_bias": {
+  "career_mean": 0.044,
+  "percentile": 0.1
+ },
+ "A_career_playoff_rating_gap": {
+  "side_bias": {
+   "n": 273,
+   "rating_pts_per_sd": [
+    0.076,
+    -0.066,
+    0.213
+   ],
+   "loso_same_sign": "10/10"
+  },
+  "side_eff_gap": {
+   "n": 273,
+   "rating_pts_per_sd": [
+    -0.057,
+    -0.2,
+    0.09
+   ],
+   "loso_same_sign": "10/10"
+  },
+  "diet_entropy": {
+   "n": 343,
+   "rating_pts_per_sd": [
+    0.061,
+    -0.023,
+    0.158
+   ],
+   "loso_same_sign": "10/10"
+  },
+  "creator_load": {
+   "n": 343,
+   "rating_pts_per_sd": [
+    0.108,
+    -0.016,
+    0.236
+   ],
+   "loso_same_sign": "10/10"
+  }
+ },
+ "B_playoff_shot_making": {
+  "side_bias": {
+   "n": 616,
+   "pts_oe100_per_sd": [
+    0.802,
+    0.082,
+    1.451
+   ]
+  },
+  "side_eff_gap": {
+   "n": 616,
+   "pts_oe100_per_sd": [
+    -0.096,
+    -0.821,
+    0.624
+   ]
+  },
+  "diet_entropy": {
+   "n": 781,
+   "pts_oe100_per_sd": [
+    -0.23,
+    -1.01,
+    0.456
+   ]
+  },
+  "creator_load": {
+   "n": 781,
+   "pts_oe100_per_sd": [
+    -0.707,
+    -1.437,
+    0.016
+   ]
+  }
+ },
+ "decision": "null: no adjustment, no player-page row"
+}

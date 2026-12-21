@@ -11,6 +11,7 @@ Driving Layup ...), SHOT_MADE_FLAG, PLAYER_ID, GAME_ID, period/clock.
 Usage:
     python data_ingest/fetch_shotdetail.py            # our seasons 2015..2026
     python data_ingest/fetch_shotdetail.py 2025 2026  # specific our-seasons
+    python data_ingest/fetch_shotdetail.py --po       # playoffs -> shotdetail_po_<our>.csv
 """
 import shutil
 import sys
@@ -24,11 +25,12 @@ CACHE = HERE.parent / "cache"
 TMP = CACHE / "_shottmp"
 
 
-def fetch(our_seasons):
+def fetch(our_seasons, playoffs=False):
+    tag = "po_" if playoffs else ""
     CACHE.mkdir(parents=True, exist_ok=True)
     for our in our_seasons:
         shuf = our - 1
-        out = CACHE / f"shotdetail_{our}.csv"
+        out = CACHE / f"shotdetail_{tag}{our}.csv"
         if out.exists():
             print(f"{our}: exists ({out.stat().st_size//1024} KB), skip")
             continue
@@ -38,8 +40,8 @@ def fetch(our_seasons):
         try:
             t = time.time()
             noc.load_nba_data(path=TMP, seasons=[shuf], data="shotdetail",
-                              seasontype="rg", untar=True)
-            src = TMP / f"shotdetail_{shuf}.csv"
+                              seasontype="po" if playoffs else "rg", untar=True)
+            src = TMP / f"shotdetail_{tag}{shuf}.csv"
             if not src.exists():
                 print(f"{our}: no shotdetail for shuf {shuf} (unavailable)")
                 continue
@@ -53,6 +55,7 @@ def fetch(our_seasons):
 
 
 if __name__ == "__main__":
-    seasons = [int(a) for a in sys.argv[1:]] or list(range(2015, 2027))
-    fetch(seasons)
+    po = "--po" in sys.argv
+    seasons = [int(a) for a in sys.argv[1:] if a != "--po"] or list(range(2015, 2027))
+    fetch(seasons, playoffs=po)
     print("done")
