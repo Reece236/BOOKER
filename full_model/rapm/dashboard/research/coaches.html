@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Coach ratings, and why they are small &middot; BOOKER</title>
+<link rel="stylesheet" href="atlas.css" />
+</head>
+<body>
+<div class="top"><b>BOOKER</b><span>Research</span><a href="index.html">Skills and styles atlas</a><span class="sp"></span><a href="../index.html">&larr; Back to the site</a></div>
+<div class="layout">
+<nav class="toc">
+  <div class="grp">Coach ratings</div>
+  <a href="#what">What is measured</a>
+  <a href="#ratings">The ratings</a>
+  <a href="#coach">One coach</a>
+  <a href="#real">Is any of it real?</a>
+  <a href="#limits">What it cannot see</a>
+</nav>
+<main>
+<div class="kicker">BOOKER research &middot; December 2026</div>
+<h1>Coach ratings, and why they are small</h1>
+<p class="dek">A rating for every coach who opened a season from 2017-18 to 2025-26. The main finding is how little separates them once you account for who they had on the floor.</p>
+<div class="by"><span data-v="n_coaches" data-d="0"></span> coaches &middot; <span data-v="used" data-d="0"></span> team-seasons &middot; every range is a 90% interval &middot; description only: not used in any BOOKER forecast</div>
+
+<div class="take"><b>The short version</b>We can rate coaches, but the ratings are small and uncertain. On defense about <span data-v="variance_def.coach_share" data-pct="1"></span> of the difference between teams, beyond their players, lines up with the coach; on offense none of it does. A coach's past rating does not predict his next season. What a coach does change is how his team plays, and that is on the <a href="index.html#tcoach">atlas page</a>.</div>
+
+<h2 id="what">What is measured</h2>
+<p>Take a team's offense and defense for a season. Subtract what its players' ratings from the year before say that group should produce at the minutes they actually played. What is left is how much better or worse the team was than the sum of its players' recent past. Injuries are already out of it, because it uses the minutes really played.</p>
+<p>A coach's rating is the average of that leftover over the seasons he opened, pulled toward zero according to how few seasons he has. A coach with one season barely moves from zero. A coach with eight can move further, if his teams keep landing on the same side.</p>
+<details class="box"><summary>In symbols</summary>
+<p>For coach <i>c</i> in season <i>s</i>: <i>y<sub>cs</sub></i> ~ Normal(<i>&theta;<sub>c</sub></i>, <i>&sigma;</i>&sup2;/<i>w<sub>cs</sub></i>), with <i>&theta;<sub>c</sub></i> ~ Normal(0, <i>&tau;</i>&sup2;). <i>w</i> is the share of the season's games he coached; seasons under half are dropped (<span data-v="dropped_under_half" data-d="0"></span> of <span data-v="team_seasons" data-d="0"></span>). <i>&sigma;</i> and <i>&tau;</i> are fitted by maximum likelihood. The rating is the posterior mean of <i>&theta;<sub>c</sub></i> and the interval is 1.645 posterior standard deviations either side.</p>
+<p>Defense: <i>&sigma;</i> = <span data-v="variance_def.sigma"></span>, <i>&tau;</i> = <span data-v="variance_def.tau"></span>. Offense: <i>&sigma;</i> = <span data-v="variance_off.sigma"></span>, <i>&tau;</i> = <span data-v="variance_off.tau"></span>. The plan, including the tests below and what each result would allow us to say, was committed before any rating was computed.</p></details>
+
+<h2 id="ratings">The ratings</h2>
+<p>Defense is shown first because it is the only side with any spread. Sort, filter to this season's coaches, and click a name for his seasons.</p>
+<figure class="fig"><div id="fig-forest"></div>
+<figcaption><b>Figure 1. Every coach, with how sure we are.</b> The dot is the rating and the bar is the 90% interval. Bold names have an interval that excludes zero. With <span data-v="n_coaches" data-d="0"></span> coaches, about six would clear zero by chance alone if no coach mattered at all; one does.</figcaption></figure>
+<p>On offense every rating is zero. That is the model's answer, not a display error: once the players are accounted for, the teams of different coaches do not differ on offense by more than chance (the coach's share of the spread is <span data-v="variance_off.coach_share" data-pct="1"></span>, interval up to <span data-v="variance_off.ci90.1" data-pct="1"></span>). On defense the share is <span data-v="variance_def.coach_share" data-pct="1"></span>, with an interval from <span data-v="variance_def.ci90.0" data-pct="1"></span> to <span data-v="variance_def.ci90.1" data-pct="1"></span>.</p>
+
+<h2 id="coach">One coach</h2>
+<p>His seasons one by one, and how his teams have played. The style profile is the more informative half: it is measured far more precisely than the rating, and several styles carry over with the same coach and vanish when he leaves.</p>
+<figure class="fig"><div id="fig-coach"></div>
+<figcaption><b>Figure 2. A coach's seasons and style.</b> Top: each season's offense and defense against what his players' prior ratings predicted; faded bars are seasons he did not finish. Bottom: the average style of his teams. Strong bars are half a standard deviation or more from the league.</figcaption></figure>
+
+<h2 id="real">Is any of it real?</h2>
+<p>A rating earns trust by predicting something it has not seen. For each season from 2019-20 on, the ratings were rebuilt using only earlier seasons and compared with what the coach's team then did.</p>
+<div id="tests"></div>
+<p>Nothing here separates from zero. The defensive ratings point the right way (a slope of <span data-v="walk_forward.def.all.slope" data-sg="1"></span>) but the interval runs from <span data-v="walk_forward.def.all.slope_ci90.0" data-sg="1"></span> to <span data-v="walk_forward.def.all.slope_ci90.1" data-sg="1"></span>. The clean test of "coach, not franchise" is a coach's first season with a new team, and there are only <span data-v="walk_forward_n.new_team" data-d="0"></span> of those.</p>
+<p>Adding the rating to BOOKER's preseason forecast changes its error by <span data-v="engine_arm.diff" data-sg="1" data-d="3"></span> points of net rating [<span data-v="engine_arm.ci90.0" data-sg="1" data-d="3"></span>, <span data-v="engine_arm.ci90.1" data-sg="1" data-d="3"></span>], so it is not used.</p>
+<p>This fits an earlier result. A team's defensive leftover does repeat from one season to the next, and only when the coach stays (.23 against .05). But it repeats from <i>last</i> season, not from a coach's whole career. What persists looks like a team's recent defensive form under a coach, not a fixed quality he carries for a decade.</p>
+<table class="t">
+<tr><th>What I expected (written first)</th><th>Odds I gave</th><th>Verdict</th></tr>
+<tr><td>Defensive ratings predict the next season</td><td>60%</td><td><span class="tag n">not shown</span></td></tr>
+<tr><td>Offensive ratings predict the next season</td><td>20%</td><td><span class="tag y">not shown, as expected</span></td></tr>
+<tr><td>The defensive rating follows a coach to a new team</td><td>15%</td><td><span class="tag p">not shown (22 moves)</span></td></tr>
+<tr><td>Adding the rating improves the preseason forecast</td><td>15%</td><td><span class="tag y">no, as expected</span></td></tr>
+</table>
+
+<h2 id="limits">What it cannot see</h2>
+<ul>
+  <li><b>Credit already given to players.</b> Players' ratings include what their coach did for them last season. This rating measures a team beating its players' own recent past. A coach who has kept the same group good for years gets little credit, and that may be most of what good coaching is.</li>
+  <li><b>Coach and franchise are tangled.</b> Front office, roster, medical staff and the coach arrive together. Only coaches who moved can separate them, and there are too few.</li>
+  <li><b>Development.</b> Making a 20-year-old better over three years shows up in the player's rating, not here.</li>
+  <li><b>Playoffs, rotations, late-game decisions</b> are not measured.</li>
+</ul>
+<p>So read the list as "whose teams have beaten their players' recent ratings", with wide error bars, and not as a ranking of the best coaches. The code is <code>coach_ratings.py</code>; the data behind the page is <a href="../data/research_coaches.js">research_coaches.js</a>. The ratings through 2025-26 are frozen and will be scored against 2026-27.</p>
+<div class="foot">BOOKER &middot; generated <span data-v="generated_utc"></span></div>
+</main>
+</div>
+<script src="../data/research_coaches.js"></script>
+<script src="coaches.js"></script>
+</body>
+</html>

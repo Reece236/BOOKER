@@ -543,6 +543,20 @@ Player/skill:
   without new inputs (tracking, or game-level rather than season-level skill history). Forward file:
   `docs/proj_2027_forward_arms_models.csv`. `tabm` is an optional install, imported only when the flag
   is set.
+- (2026-12-20) **Coach ratings: small, not predictive, description only** (`coach_ratings.py`,
+  `docs/research/coach_ratings.json`, page `dashboard/research/coaches.html`; plan
+  `docs/preregistrations/2026-12-20-coach-ratings.md`, frozen first). Rating = shrunk average of the
+  team residual (team O/D minus players' prior-season ratings at realized minutes) over the seasons a
+  coach opened; 65 coaches, 256 team-seasons, 2018-2026. Coach share of the residual spread: defense
+  6.8% [0, 18.3], offense 0% [0, 4], total 1.8% [0, 9.8]. Walk-forward (rating from earlier seasons vs
+  the next season's residual, 170 coach-seasons): defense slope +0.59 [-0.63, +1.53], r .07; offense
+  -2.09 [-6.26, +2.13]; total -1.37 [-3.51, +0.65]; first season with a new team (n 22) nothing.
+  Engine arm (rating added to preseason net): RMSE +0.004 [-0.004, +0.012], no ship. One coach of 65
+  has a defensive interval excluding zero (about 6 expected by chance). Reading: the same-coach
+  persistence of the defensive residual (r .23 vs .05) is last-season form, not a career-long coach
+  trait; and players' ratings already absorb what a coach did for them, so this design cannot see a
+  coach who keeps a roster good. Ratings through 2026 frozen in `docs/coach_ratings_2027.csv` for the
+  forward read. Do not put a coach term in the engine on this evidence.
 - (2026-12-19) **Talent-changer research** (`docs/research/2026-12-19-talent-changers-results.md`; priors
   first; referee `2026-12-19-referee-proj-mover-top10.md`). 1,991 player-seasons vs BOOKER-PROJ, two
   yardsticks (pure RAPM, BPM change). A deviation is 4.2 rating pts SD, of which 2.1 [1.9, 2.3] (26%)
